@@ -19,6 +19,7 @@ export const METRIC_TYPES = {
   text: 'Texto',
   time: 'Hora',
   choice: 'Opciones (elegir una)',
+  multi: 'Opciones (elegir varias)',
 };
 
 // ---------- utilidades ----------
@@ -30,18 +31,22 @@ export const nowISO = () => new Date().toISOString();
 const MIN = 60 * 1000;
 
 // ---------- valores por defecto ----------
+// En las listas, lo escrito en «Otro» se guarda tal cual: todo valor que no esté
+// en `options` cuenta como «Otro» al agrupar o graficar.
+const LUGARES = ['Casa', 'Trabajo', 'Transporte', 'Calle', 'Restaurante o bar', 'Casa de otra persona'];
+const ZONAS = ['Frente', 'Sien izquierda', 'Sien derecha', 'Detrás del ojo izquierdo', 'Detrás del ojo derecho',
+  'Lado izquierdo', 'Lado derecho', 'Nuca', 'Cuello', 'Toda la cabeza'];
+
 function defaultMetrics() {
   const m = (id, name, type, phases, extra = {}) => ({ id, name, type, phases, active: true, unit: '', ...extra });
   return [
-    m('m_lugar', 'Lugar', 'choice', ['early'], {
-      options: ['Casa', 'Trabajo', 'Transporte', 'Calle', 'Restaurante o bar', 'Casa de otra persona', 'Otro'],
-    }),
+    m('m_lugar', 'Lugar', 'choice', ['early'], { options: [...LUGARES], allowOther: true }),
     m('m_aura', 'Aura', 'boolean', ['early']),
     m('m_bostezos', 'Bostezos', 'boolean', ['early']),
     m('m_cuello', 'Cuello rígido', 'boolean', ['early']),
     m('m_palabras', 'Anomia', 'scale', ['early', 'during']),
     m('m_intensidad', 'Intensidad del dolor', 'scale', ['during']),
-    m('m_zona', 'Zona del dolor', 'text', ['during']),
+    m('m_zona', 'Zona del dolor', 'multi', ['during'], { options: [...ZONAS], allowOther: true }),
     m('m_nauseas', 'Náuseas', 'boolean', ['during']),
     m('m_luz', 'Sensibilidad a la luz', 'boolean', ['during']),
     m('m_ruido', 'Sensibilidad al ruido', 'boolean', ['during']),
@@ -105,6 +110,16 @@ function migrate(data) {
   for (const [id, [oldName, newName]] of Object.entries(renames)) {
     const metric = data.metrics.find((x) => x.id === id);
     if (metric && metric.name === oldName) metric.name = newName;
+  }
+  // Listas con campo «Otro» para escribir (mejor para agrupar y graficar).
+  const lugar = data.metrics.find((x) => x.id === 'm_lugar');
+  if (lugar?.options?.includes('Otro') && lugar.allowOther === undefined) {
+    lugar.options = lugar.options.filter((o) => o !== 'Otro');
+    lugar.allowOther = true;
+  }
+  const zona = data.metrics.find((x) => x.id === 'm_zona');
+  if (zona && zona.type === 'text' && zona.name === 'Zona del dolor') {
+    Object.assign(zona, { type: 'multi', options: [...ZONAS], allowOther: true });
   }
   // Métricas por defecto añadidas en versiones nuevas. Cada una se añade una sola vez:
   // si luego la borras, no se vuelve a crear.
@@ -441,6 +456,7 @@ function cleanValues(values = {}) {
   const out = {};
   for (const [k, v] of Object.entries(values)) {
     if (v === '' || v === null || v === undefined) continue;
+    if (Array.isArray(v) && !v.length) continue;
     out[k] = v;
   }
   return out;

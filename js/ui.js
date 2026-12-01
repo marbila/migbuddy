@@ -71,9 +71,8 @@ export function metricField(metric, value) {
         <button type="button" data-act="step" data-d="1" aria-label="Más">+</button></div>`;
       break;
     case 'choice':
-      body = `<div class="opts">${(metric.options || [])
-        .map((o) => `<button type="button" data-act="pick" data-v="${esc(o)}" class="${v === o ? 'on' : ''}">${esc(o)}</button>`).join('')}</div>`;
-      break;
+    case 'multi':
+      return optionsField(metric, value);
     case 'time':
       body = `<div class="time-row"><input type="time" data-bind value="${esc(v)}">
         <button type="button" class="btn inline" data-act="now">Ahora</button></div>`;
@@ -82,6 +81,34 @@ export function metricField(metric, value) {
       body = `<textarea data-bind rows="3">${esc(v)}</textarea>`;
   }
   return `${head}${body}</div>`;
+}
+
+// Lista de opciones (una o varias) con campo «Otro» opcional para escribir.
+// Valor guardado: texto (una) o lista de textos (varias). Lo escrito en «Otro» se guarda tal cual.
+function optionsField(metric, value) {
+  const multi = metric.type === 'multi';
+  const options = metric.options || [];
+  const selected = value === undefined || value === null || value === '' ? [] : Array.isArray(value) ? value : [value];
+  const others = selected.filter((s) => !options.includes(s));
+  const otherText = others.join(', ');
+  const hidden = multi ? (selected.length ? JSON.stringify(selected) : '') : (selected[0] ?? '');
+  return `<div class="field" data-metric="${esc(metric.id)}" data-type="${metric.type}">
+    <div class="label">${esc(metric.name)}${multi ? ' <span class="muted small">(puedes marcar varias)</span>' : ''}</div>
+    <input type="hidden" name="${esc(metric.id)}" value="${esc(hidden)}">
+    <div class="opts">${options.map((o) => `<button type="button" data-act="opt" data-v="${esc(o)}" class="${selected.includes(o) ? 'on' : ''}">${esc(o)}</button>`).join('')}
+      ${metric.allowOther ? `<button type="button" data-act="other" class="${otherText ? 'on' : ''}">Otro…</button>` : ''}</div>
+    ${metric.allowOther ? `<input type="text" data-other placeholder="Escribe cuál" value="${esc(otherText)}" ${otherText ? '' : 'hidden'} style="margin-top:8px">` : ''}
+  </div>`;
+}
+
+// Recalcula el valor oculto de una lista a partir de los botones marcados y del campo «Otro».
+function syncOptions(field) {
+  const multi = field.dataset.type === 'multi';
+  const picked = [...field.querySelectorAll('[data-act=opt].on')].map((b) => b.dataset.v);
+  const otherInput = field.querySelector('[data-other]');
+  const other = otherInput && !otherInput.hidden ? otherInput.value.trim() : '';
+  const all = [...picked, ...(other ? [other] : [])];
+  field.querySelector('input[type=hidden]').value = multi ? (all.length ? JSON.stringify(all) : '') : (all[0] ?? '');
 }
 
 // Escala de dolor 0-10 (0 = sin dolor) para los controles.
@@ -101,7 +128,19 @@ export function bindMetricInputs(root) {
     if (!field) return;
     const hidden = field.querySelector('input[type=hidden]');
     const act = btn.dataset.act;
-    if (act === 'pick') {
+    if (act === 'opt' || act === 'other') {
+      const multi = field.dataset.type === 'multi';
+      const otherBtn = field.querySelector('[data-act=other]');
+      const otherInput = field.querySelector('[data-other]');
+      const turnOn = !btn.classList.contains('on');
+      if (!multi && turnOn) field.querySelectorAll('[data-act=opt], [data-act=other]').forEach((b) => b.classList.remove('on'));
+      btn.classList.toggle('on', turnOn);
+      if (otherInput) {
+        otherInput.hidden = !otherBtn.classList.contains('on');
+        if (act === 'other' && turnOn) otherInput.focus();
+      }
+      syncOptions(field);
+    } else if (act === 'pick') {
       const same = hidden.value === btn.dataset.v;
       field.querySelectorAll('[data-act=pick]').forEach((b) => b.classList.remove('on'));
       hidden.value = same ? '' : btn.dataset.v; // tocar otra vez desmarca
@@ -119,6 +158,7 @@ export function bindMetricInputs(root) {
     }
   });
   root.addEventListener('input', (e) => {
+    if (e.target.matches('[data-other]')) return syncOptions(e.target.closest('[data-metric]'));
     const input = e.target.closest('[data-bind]');
     const field = input?.closest('[data-metric]');
     if (field) field.querySelector('input[type=hidden]').value = input.value;
@@ -132,6 +172,7 @@ export function readMetricValues(root) {
     if (raw === '') return;
     const t = field.dataset.type;
     out[field.dataset.metric] =
+      t === 'multi' ? JSON.parse(raw) :
       t === 'scale' || t === 'number' ? Number(raw) :
       t === 'boolean' ? raw === 'true' : raw;
   });
@@ -139,6 +180,7 @@ export function readMetricValues(root) {
 }
 
 export function formatValue(metric, v) {
+  if (Array.isArray(v)) return esc(v.join(', '));
   if (!metric) return esc(String(v));
   if (metric.type === 'boolean') return v ? 'Sí' : 'No';
   if (metric.type === 'scale') return `${v}/10`;

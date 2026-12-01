@@ -664,6 +664,8 @@ function settingsView() {
   };
 }
 
+const isList = (type) => type === 'choice' || type === 'multi';
+
 function metricView(id) {
   const isNew = id === 'nueva';
   const m = isNew ? { name: '', type: 'scale', phases: ['during'], unit: '', active: true } : S.getMetric(id);
@@ -676,8 +678,9 @@ function metricView(id) {
         <div class="field"><label for="mt">Tipo</label>
           <select id="mt">${Object.entries(S.METRIC_TYPES).map(([k, v]) => `<option value="${k}" ${k === m.type ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
           ${isNew ? '' : '<div class="hint">Si cambias el tipo, los valores antiguos se conservan pero pueden verse raros.</div>'}</div>
-        <div class="field" data-options ${m.type === 'choice' ? '' : 'hidden'}><label for="mo">Opciones (una por línea)</label>
-          <textarea id="mo" rows="6" placeholder="Casa&#10;Trabajo&#10;Otro">${esc((m.options || []).join('\n'))}</textarea></div>
+        <div class="field" data-options ${isList(m.type) ? '' : 'hidden'}><label for="mo">Opciones (una por línea)</label>
+          <textarea id="mo" rows="6" placeholder="Casa&#10;Trabajo">${esc((m.options || []).join('\n'))}</textarea>
+          <div class="checks" style="margin-top:8px"><label><input type="checkbox" id="mother" ${m.allowOther || isNew ? 'checked' : ''}> Añadir «Otro…» al final para escribir</label></div></div>
         <div class="field" data-unit ${m.type === 'number' ? '' : 'hidden'}><label for="mu">Unidad</label><input id="mu" type="text" value="${esc(m.unit)}" placeholder="Ej.: h, vasos, mg"></div>
         <div class="field checks"><div class="label">¿Dónde se pregunta?</div>
           ${Object.entries(S.PHASES).map(([k, v]) => `<label><input type="checkbox" name="ph" value="${k}" ${m.phases.includes(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('')}</div>
@@ -689,7 +692,7 @@ function metricView(id) {
     mount(root) {
       root.querySelector('#mt').addEventListener('change', (e) => {
         root.querySelector('[data-unit]').hidden = e.target.value !== 'number';
-        root.querySelector('[data-options]').hidden = e.target.value !== 'choice';
+        root.querySelector('[data-options]').hidden = !isList(e.target.value);
       });
       root.querySelector('form').addEventListener('submit', (e) => {
         e.preventDefault();
@@ -697,13 +700,14 @@ function metricView(id) {
         if (!phases.length) return toast('Elige al menos una fase');
         const type = root.querySelector('#mt').value;
         const options = [...new Set(root.querySelector('#mo').value.split('\n').map((o) => o.trim()).filter(Boolean))];
-        if (type === 'choice' && options.length < 2) return toast('Escribe al menos dos opciones');
+        if (isList(type) && options.length < 2) return toast('Escribe al menos dos opciones');
         S.saveMetric({
           ...m,
           id: isNew ? undefined : m.id,
           name: root.querySelector('#mn').value.trim(),
           type, phases,
-          options: type === 'choice' ? options : undefined,
+          options: isList(type) ? options : undefined,
+          allowOther: isList(type) ? root.querySelector('#mother').checked : undefined,
           unit: type === 'number' ? root.querySelector('#mu').value.trim() : '',
           active: root.querySelector('#ma').checked,
         });
