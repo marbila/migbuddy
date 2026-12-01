@@ -45,6 +45,12 @@ function defaultMetrics() {
     m('m_nauseas', 'Náuseas', 'boolean', ['during']),
     m('m_luz', 'Sensibilidad a la luz', 'boolean', ['during']),
     m('m_ruido', 'Sensibilidad al ruido', 'boolean', ['during']),
+    m('m_olores', 'Sensibilidad a los olores', 'boolean', ['during']),
+    m('m_vomitos', 'Vómitos', 'boolean', ['during']),
+    m('m_mareo', 'Mareo o vértigo', 'boolean', ['during']),
+    m('m_vision', 'Visión borrosa', 'boolean', ['early', 'during']),
+    m('m_hormigueo', 'Hormigueo o entumecimiento', 'boolean', ['early', 'during']),
+    m('m_cansancio', 'Cansancio', 'scale', ['early', 'closing']),
     m('m_niebla', 'Niebla mental', 'scale', ['during', 'closing']),
     m('m_eficacia', 'Eficacia de la medicación', 'scale', ['closing']),
     m('m_notas', 'Notas', 'text', ['closing']),
@@ -69,9 +75,12 @@ function defaultData() {
       checkin2Minutes: 180,     // control 2: tras el control 1
       newEpisodeWindowDays: 3,  // preguntar «¿es uno nuevo?» si el anterior es más reciente
       closeReminderHours: 12,   // avisar para cerrar un episodio abierto
+      startMode: 'full',        // 'full': todas las señales y síntomas · 'quick': solo lugar e intensidad
     },
     episodes: [],
     dailyLogs: [],
+    dailyMeds: [],    // medicación diaria/preventiva: { id, name, dose, time: 'HH:MM' }
+    dailyMedLog: [],  // tomas marcadas: { id, date: 'YYYY-MM-DD', medId, at }
   };
 }
 
@@ -84,6 +93,9 @@ function migrate(data) {
   data.settings = { ...defaultData().settings, ...(data.settings || {}) };
   data.episodes ??= [];
   data.dailyLogs ??= [];
+  data.dailyMeds ??= [];
+  data.dailyMedLog ??= [];
+  data.episodes.forEach((e) => { e.quickNotes ??= []; });
   // Renombra métricas por defecto que el usuario no haya personalizado.
   const renames = {
     m_palabras: ['Me cuesta encontrar las palabras', 'Anomia'],
@@ -98,9 +110,16 @@ function migrate(data) {
   // si luego la borras, no se vuelve a crear.
   data.seededMetrics ??= data.metrics.map((x) => x.id).concat(data.ruidoAdded ? ['m_ruido'] : []);
   delete data.ruidoAdded;
+  const after = (ref) => (list) => { const i = list.findIndex((x) => x.id === ref); return i >= 0 ? i + 1 : list.length; };
   const additions = [
-    ['m_ruido', (list) => { const i = list.findIndex((x) => x.id === 'm_luz'); return i >= 0 ? i + 1 : list.length; }],
+    ['m_ruido', after('m_luz')],
     ['m_lugar', () => 0], // la primera
+    ['m_olores', after('m_ruido')],
+    ['m_vomitos', after('m_olores')],
+    ['m_mareo', after('m_vomitos')],
+    ['m_vision', after('m_mareo')],
+    ['m_hormigueo', after('m_vision')],
+    ['m_cansancio', after('m_hormigueo')],
   ];
   for (const [id, position] of additions) {
     if (data.seededMetrics.includes(id)) continue;
@@ -214,7 +233,7 @@ export function recentEpisode(refISO = nowISO()) {
 export function startEpisode(at = nowISO()) {
   const ep = {
     id: uid('ep'), startedAt: at, endedAt: null, source: 'live',
-    entries: [], meds: [], checkins: [], notes: '',
+    entries: [], meds: [], checkins: [], quickNotes: [],
   };
   data.episodes.push(ep);
   save();
@@ -320,7 +339,7 @@ export function deleteEpisode(id) {
 export function addPastEpisode({ startedAt, endedAt, phaseValues, meds }) {
   const ep = {
     id: uid('ep'), startedAt, endedAt, source: 'past',
-    entries: [], meds: [], checkins: [], notes: '',
+    entries: [], meds: [], checkins: [], quickNotes: [],
   };
   for (const [phase, values] of Object.entries(phaseValues)) {
     const clean = cleanValues(values);
@@ -350,10 +369,46 @@ export function mergeEpisodes(intoId, fromId) {
   into.entries.push(...from.entries);
   into.meds.push(...from.meds);
   into.checkins.push(...from.checkins);
+  into.quickNotes = [...(into.quickNotes || []), ...(from.quickNotes || [])].sort((a, b) => a.at.localeCompare(b.at));
   into.entries.sort((a, b) => a.at.localeCompare(b.at));
   into.meds.sort((a, b) => a.at.localeCompare(b.at));
   data.episodes = data.episodes.filter((e) => e.id !== fromId);
   save();
+}
+
+// ---------- notas rápidas del episodio ----------
+export function addNote(episodeId, text, at = nowISO()) {
+  const ep = getEpisode(episodeId);
+  if (!ep || !text?.trim()) return;
+  ep.quickNotes.push({ id: uid('nt'), at, text: text.trim() });
+  save();
+}
+export function deleteNote(episodeId, noteId) {
+  const ep = getEpisode(episodeId);
+  if (!ep) return;
+  ep.quickNotes = ep.quickNotes.filter((n) => n.id !== noteId);
+  save();
+}
+
+// ---------- medicación diaria / preventiva ----------
+export function saveDailyMed(med) {
+  data.dailyMeds.push({ id: uid('dm'), name: med.name.trim(), dose: (med.dose || '').trim(), time: med.time || '' });
+  data.dailyMeds.sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+  save();
+}
+export function deleteDailyMed(id) {
+  data.dailyMeds = data.dailyMeds.filter((m) => m.id !== id);
+  save();
+}
+export function dailyMedTaken(date, medId) {
+  return data.dailyMedLog.find((l) => l.date === date && l.medId === medId) || null;
+}
+export function toggleDailyMed(date, medId) {
+  const taken = dailyMedTaken(date, medId);
+  if (taken) data.dailyMedLog = data.dailyMedLog.filter((l) => l !== taken);
+  else data.dailyMedLog.push({ id: uid('dt'), date, medId, at: nowISO() });
+  save();
+  return !taken;
 }
 
 // ---------- diario de factores ----------

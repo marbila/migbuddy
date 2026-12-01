@@ -1,7 +1,7 @@
 // MigBuddy · pantallas y navegación.
 import * as S from './store.js';
 import {
-  esc, fmtDateTime, fmtDate, fmtTime, fmtDuration, fmtAgo, toLocalInput, fromLocalInput, todayKey,
+  esc, fmtDateTime, fmtDate, fmtTime, fmtDuration, fmtAgo, toLocalInput, fromLocalInput, todayKey, nowHHMM,
   metricField, painField, bindMetricInputs, readMetricValues, formatValue,
   toast, modal, confirmModal, saveFile,
 } from './ui.js';
@@ -28,6 +28,7 @@ function render() {
   else if (a === 'episodio' && c === 'medicacion') view = medView(b, q);
   else if (a === 'episodio' && c === 'control') view = checkinView(b, d);
   else if (a === 'episodio' && c === 'cerrar') view = closeView(b);
+  else if (a === 'episodio' && c === 'nota') view = noteView(b);
   else if (a === 'pasado') view = pastView();
   else if (a === 'diario') view = dailyView(q.fecha);
   else if (a === 'historial') view = historyView();
@@ -66,11 +67,13 @@ function idleHome() {
         <a class="btn" href="#/pasado">Registrar uno pasado</a>
         <a class="btn" href="#/diario">Diario de hoy ${today ? '✓' : ''}</a>
       </div>
+      ${dailyMedsCard()}
       <h2>Últimos episodios</h2>
       ${last.length ? last.map(episodeListItem).join('') : '<p class="empty">Aún no hay episodios.</p>'}
     `,
     mount(root) {
       root.querySelector('[data-do=start]').addEventListener('click', startFlow);
+      mountDailyMeds(root);
     },
   };
 }
@@ -93,13 +96,16 @@ async function startFlow() {
     if (choice === 'same') {
       S.reopenEpisode(recent.id);
       toast('Episodio reabierto');
-      return go(`#/episodio/${recent.id}/fase/inicio`);
+      return go(`#/episodio/${recent.id}/fase/${startPhase()}`);
     }
   }
   const ep = S.startEpisode();
   toast(`Episodio iniciado a las ${fmtTime(ep.startedAt)}`);
-  go(`#/episodio/${ep.id}/fase/inicio`);
+  go(`#/episodio/${ep.id}/fase/${startPhase()}`);
 }
+
+const startPhase = () => (S.getSettings().startMode === 'quick' ? 'rapido' : 'inicio');
+const QUICK_METRICS = ['m_lugar', 'm_intensidad'];
 
 function activeHome(ep) {
   const settings = S.getSettings();
@@ -128,10 +134,13 @@ function activeHome(ep) {
         <a class="btn" href="#/episodio/${ep.id}/fase/early">Señales tempranas</a>
       </div>
       <div class="btn-row" style="margin-top:10px">
+        <a class="btn" href="#/episodio/${ep.id}/nota">Añadir nota</a>
         <a class="btn" href="#/episodio/${ep.id}">Ver detalle</a>
-        <a class="btn" href="#/episodio/${ep.id}/cerrar">Cerrar episodio</a>
       </div>
+      <a class="btn" style="margin-top:10px" href="#/episodio/${ep.id}/cerrar">Cerrar episodio</a>
+      ${dailyMedsCard()}
     `,
+    mount: mountDailyMeds,
   };
 }
 
@@ -159,14 +168,18 @@ function episodeListItem(ep) {
 function phaseView(epId, phase) {
   const ep = S.getEpisode(epId);
   if (!ep) return missing();
-  const isStart = phase === 'inicio';
+  const isQuick = phase === 'rapido';
+  const isStart = phase === 'inicio' || isQuick;
   const phases = isStart ? ['early', 'during'] : [phase];
   if (!phases.every((p) => S.PHASES[p])) return notFound();
   const shown = new Set(); // una métrica en varias fases solo se pregunta una vez
   const sections = phases.map((p) => {
-    const ms = S.activeMetrics(p).filter((m) => !shown.has(m.id) && shown.add(m.id));
+    const ms = S.activeMetrics(p)
+      .filter((m) => !isQuick || QUICK_METRICS.includes(m.id))
+      .filter((m) => !shown.has(m.id) && shown.add(m.id));
+    if (isQuick && !ms.length) return '';
     return `<section data-phase="${p}">
-      ${isStart ? `<h2>${esc(S.PHASES[p])}</h2>` : ''}
+      ${isStart && !isQuick ? `<h2>${esc(S.PHASES[p])}</h2>` : ''}
       ${ms.length ? ms.map((m) => metricField(m)).join('') : '<p class="muted">No hay métricas activas en esta fase. Puedes añadirlas en Ajustes.</p>'}
     </section>`;
   }).join('');
@@ -175,6 +188,7 @@ function phaseView(epId, phase) {
       <h1>${isStart ? '¿Qué notas?' : esc(S.PHASES[phase])}</h1>
       <p class="muted small">Rellena solo lo que quieras. Todo es opcional.</p>
       ${isStart ? `<a class="btn" href="#/episodio/${epId}/medicacion">Saltar: ir a la medicación</a>` : ''}
+      ${isQuick ? `<a class="btn ghost" href="#/episodio/${epId}/fase/inicio">Registrar todos los síntomas</a>` : ''}
       <form>${sections}
         <button class="btn primary" type="submit">${isStart ? 'Guardar y registrar medicación' : 'Guardar'}</button>
         ${isStart ? '<a class="btn ghost" href="#/">Ahora no</a>' : '<a class="btn ghost" href="#/">Cancelar</a>'}
@@ -279,6 +293,55 @@ function checkinView(epId, ckId) {
   };
 }
 
+// ---------- nota rápida ----------
+function noteView(epId) {
+  const ep = S.getEpisode(epId);
+  if (!ep) return missing();
+  return {
+    html: `
+      <h1>Nota</h1>
+      <form>
+        <div class="field"><label for="nt">¿Qué quieres apuntar?</label>
+          <textarea id="nt" rows="5" required placeholder="Ej.: empezó al salir de una reunión con mucha luz"></textarea></div>
+        <button class="btn primary" type="submit">Guardar nota</button>
+        <a class="btn ghost" href="#/">Cancelar</a>
+      </form>`,
+    mount(root) {
+      root.querySelector('#nt').focus();
+      root.querySelector('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        S.addNote(epId, root.querySelector('#nt').value);
+        toast('Nota guardada');
+        history.back();
+      });
+    },
+  };
+}
+
+// ---------- medicación diaria (tarjeta de inicio) ----------
+function dailyMedsCard() {
+  const meds = S.getData().dailyMeds;
+  if (!meds.length) return '';
+  const date = todayKey();
+  const now = nowHHMM();
+  return `<h2>Medicación de hoy</h2>
+    ${meds.map((m) => {
+      const taken = S.dailyMedTaken(date, m.id);
+      const late = !taken && m.time && m.time <= now;
+      return `<button type="button" class="list-item daily-med ${taken ? 'taken' : ''} ${late ? 'late' : ''}" data-dailymed="${m.id}" style="width:100%;font:inherit;text-align:left">
+        <div><div>${esc(m.name)} <span class="meta">${esc(m.dose)}</span></div>
+          <div class="meta">${taken ? `Tomada a las ${esc(fmtTime(taken.at))}` : m.time ? `${late ? 'Pendiente · ' : ''}${esc(m.time)}` : 'Sin hora'}</div></div>
+        <span class="check" aria-hidden="true">${taken ? '✓' : ''}</span></button>`;
+    }).join('')}`;
+}
+function mountDailyMeds(root) {
+  root.querySelectorAll('[data-dailymed]').forEach((b) => b.addEventListener('click', () => {
+    const on = S.toggleDailyMed(todayKey(), b.dataset.dailymed);
+    toast(on ? 'Marcada como tomada' : 'Desmarcada');
+    render();
+  }));
+}
+
 // ---------- cierre ----------
 function closeView(epId) {
   const ep = S.getEpisode(epId);
@@ -316,6 +379,7 @@ function episodeView(epId) {
     ...ep.entries.map((e) => ({ at: e.at, html: `<strong>${esc(S.PHASES[e.phase] || e.phase)}</strong><br>${
       Object.entries(e.values).map(([k, v]) => { const m = S.getMetric(k); return `${esc(m?.name || 'Métrica borrada')}: ${formatValue(m, v)}`; }).join(' · ')}` })),
     ...ep.meds.map((m) => ({ at: m.at, html: `<strong>💊 ${esc(m.name)}</strong> ${esc(m.dose)} <button class="icon-btn" data-delmed="${m.id}" aria-label="Borrar medicación" style="float:right">✕</button>` })),
+    ...(ep.quickNotes || []).map((n) => ({ at: n.at, html: `<strong>📝 Nota</strong> <button class="icon-btn" data-delnote="${n.id}" aria-label="Borrar nota" style="float:right">✕</button><br>${esc(n.text)}` })),
     ...ep.checkins.filter((c) => c.doneAt).map((c) => ({ at: c.doneAt, html: `<strong>Control ${c.n}</strong> ${c.skipped ? '<span class="muted">(sin responder)</span>' : `· dolor ${c.pain}/10 · ${c.tookMed ? 'tomó otra medicación' : 'sin más medicación'}`}` })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   return {
@@ -331,6 +395,7 @@ function episodeView(epId) {
       <div class="card">${items.length ? `<ul class="timeline">${items.map((i) => `<li><div class="when">${esc(fmtDateTime(i.at))}</div>${i.html}</li>`).join('')}</ul>` : '<p class="muted">Sin datos.</p>'}</div>
       ${ep.endedAt ? '' : `<a class="btn" href="#/episodio/${ep.id}/fase/during">Añadir síntomas</a>`}
       <a class="btn" href="#/episodio/${ep.id}/medicacion">Añadir medicación</a>
+      <a class="btn" href="#/episodio/${ep.id}/nota">Añadir nota</a>
       <button class="btn danger" data-do="delete">Borrar episodio</button>`,
     mount(root) {
       root.querySelector('[data-do=times]').addEventListener('click', () => {
@@ -344,6 +409,9 @@ function episodeView(epId) {
       });
       root.querySelectorAll('[data-delmed]').forEach((b) => b.addEventListener('click', async () => {
         if (await confirmModal('Borrar medicación', '<p>¿Seguro?</p>', 'Borrar', 'danger')) { S.deleteMed(epId, b.dataset.delmed); render(); }
+      }));
+      root.querySelectorAll('[data-delnote]').forEach((b) => b.addEventListener('click', async () => {
+        if (await confirmModal('Borrar nota', '<p>¿Seguro?</p>', 'Borrar', 'danger')) { S.deleteNote(epId, b.dataset.delnote); render(); }
       }));
       root.querySelector('[data-do=delete]').addEventListener('click', async () => {
         if (await confirmModal('Borrar episodio', '<p>Se borrará este episodio y todo su registro. No se puede deshacer.</p>', 'Borrar', 'danger')) {
@@ -485,6 +553,24 @@ function settingsView() {
         <button class="btn" type="submit" style="grid-column:1/-1;margin:0">Añadir</button>
       </form>
 
+      <h2>Medicación diaria</h2>
+      <p class="small muted">Medicación de cada día (por ejemplo, preventiva). Aparece en la pantalla de inicio para marcarla y te avisa a su hora.</p>
+      ${d.dailyMeds.map((m) => `<div class="list-item"><div>${esc(m.name)} <span class="meta">${esc(m.dose)}</span>
+        <div class="meta">${m.time ? esc(m.time) : 'Sin hora'}</div></div>
+        <div class="actions"><button class="icon-btn" data-deldaily="${m.id}" aria-label="Quitar">✕</button></div></div>`).join('')}
+      <form data-form="daily" class="med-row">
+        <input type="text" name="name" placeholder="Medicamento" required>
+        <input type="text" name="dose" placeholder="Dosis">
+        <input type="time" name="time" aria-label="Hora" style="grid-column:1/-1">
+        <button class="btn" type="submit" style="grid-column:1/-1;margin:0">Añadir medicación diaria</button>
+      </form>
+
+      <h2>Al empezar un episodio</h2>
+      <div class="card checks">
+        <label><input type="radio" name="startMode" value="full" ${st.startMode !== 'quick' ? 'checked' : ''}> Completo: señales tempranas y todos los síntomas</label>
+        <label><input type="radio" name="startMode" value="quick" ${st.startMode === 'quick' ? 'checked' : ''}> Rápido: solo lugar e intensidad (el resto, después)</label>
+      </div>
+
       <h2>Controles tras la medicación</h2>
       <form data-form="settings" class="card">
         <div class="field"><label for="c1">Control 1: horas después de la primera medicación</label>
@@ -522,6 +608,18 @@ function settingsView() {
         S.saveMedication({ name: f.name.value.trim(), dose: f.dose.value.trim() });
         render();
       });
+      root.querySelectorAll('[data-deldaily]').forEach((b) => b.addEventListener('click', () => { S.deleteDailyMed(b.dataset.deldaily); render(); }));
+      root.querySelector('[data-form=daily]').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const f = e.target;
+        S.saveDailyMed({ name: f.name.value, dose: f.dose.value, time: f.time.value });
+        if (f.time.value) askPermission();
+        render();
+      });
+      root.querySelectorAll('[name=startMode]').forEach((r) => r.addEventListener('change', () => {
+        S.updateSettings({ startMode: r.value });
+        toast(r.value === 'quick' ? 'Inicio rápido activado' : 'Inicio completo activado');
+      }));
       root.querySelector('[data-form=settings]').addEventListener('submit', (e) => {
         e.preventDefault();
         const num = (id) => parseFloat(root.querySelector(id).value);
@@ -639,14 +737,35 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !p
 // ---------- aviso de controles ----------
 // Programa un temporizador para el próximo control mientras la app esté viva.
 const notified = new Set();
-let notifyTimer;
-function scheduleCheckinNotice() {
-  clearTimeout(notifyTimer);
+let notifyTimers = [];
+function scheduleNotices() {
+  notifyTimers.forEach(clearTimeout);
+  notifyTimers = [];
+  const later = (ms, fn) => notifyTimers.push(setTimeout(fn, Math.max(0, Math.min(ms, 2 ** 31 - 1))));
+  // Control pendiente del episodio abierto.
   const ep = S.openEpisode();
   const ck = S.pendingCheckin(ep);
-  if (!ck) return;
-  const ms = new Date(ck.dueAt).getTime() - Date.now();
-  notifyTimer = setTimeout(() => checkinDue(ep, ck), Math.max(0, Math.min(ms, 2 ** 31 - 1)));
+  if (ck) later(new Date(ck.dueAt).getTime() - Date.now(), () => checkinDue(ep, ck));
+  // Medicación diaria de hoy aún sin marcar (solo las que vencen a partir de ahora).
+  const date = todayKey();
+  for (const m of S.getData().dailyMeds) {
+    if (!m.time || S.dailyMedTaken(date, m.id)) continue;
+    const [h, min] = m.time.split(':').map(Number);
+    const due = new Date(); due.setHours(h, min, 0, 0);
+    const ms = due.getTime() - Date.now();
+    if (ms >= 0) later(ms, () => dailyMedDue(m, date));
+  }
+  // Pasada la medianoche, vuelve a programar los avisos del nuevo día.
+  const midnight = new Date(); midnight.setHours(24, 0, 5, 0);
+  later(midnight.getTime() - Date.now(), () => { scheduleNotices(); if (!parseRoute().parts.length) render(); });
+}
+function dailyMedDue(m, date) {
+  const key = `${date}:${m.id}`;
+  if (notified.has(key) || S.dailyMedTaken(date, m.id)) return;
+  notified.add(key);
+  if (!document.hidden && !parseRoute().parts.length) render(); // marca «Pendiente» en inicio
+  showNotification(`Toca tu ${m.name}`, { body: `${m.dose ? m.dose + ' · ' : ''}Abre MigBuddy para marcarla.`, url: '#/', tag: key });
+  if (!document.hidden) toast(`Toca tu ${m.name}`);
 }
 function checkinDue(ep, ck) {
   if (notified.has(ck.id)) return;
@@ -657,11 +776,11 @@ function checkinDue(ep, ck) {
   showNotification(`Toca el control ${ck.n}`, { body: '¿Cómo te encuentras? Toca para responder.', url, tag: ck.id });
   if (!document.hidden) toast(`Toca el control ${ck.n}`);
 }
-S.onChange(scheduleCheckinNotice);
+S.onChange(scheduleNotices);
 
 // ---------- arranque ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker no registrado', e));
 }
 render();
-scheduleCheckinNotice();
+scheduleNotices();
