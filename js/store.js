@@ -39,7 +39,8 @@ function defaultMetrics() {
     m('m_intensidad', 'Intensidad del dolor', 'scale', ['during']),
     m('m_zona', 'Zona del dolor', 'text', ['during']),
     m('m_nauseas', 'Náuseas', 'boolean', ['during']),
-    m('m_luz', 'Sensibilidad a luz o ruido', 'boolean', ['during']),
+    m('m_luz', 'Sensibilidad a la luz', 'boolean', ['during']),
+    m('m_ruido', 'Sensibilidad al ruido', 'boolean', ['during']),
     m('m_niebla', 'Niebla mental', 'scale', ['during', 'closing']),
     m('m_eficacia', 'Eficacia de la medicación', 'scale', ['closing']),
     m('m_notas', 'Notas', 'text', ['closing']),
@@ -82,11 +83,19 @@ function migrate(data) {
   const renames = {
     m_palabras: ['Me cuesta encontrar las palabras', 'Anomia'],
     m_niebla: ['Niebla mental / cabeza espesa', 'Niebla mental'],
+    m_luz: ['Sensibilidad a luz o ruido', 'Sensibilidad a la luz'],
   };
   for (const [id, [oldName, newName]] of Object.entries(renames)) {
     const metric = data.metrics.find((x) => x.id === id);
     if (metric && metric.name === oldName) metric.name = newName;
   }
+  // Luz y ruido van por separado: añade «ruido» justo después de «luz» si falta.
+  if (!data.metrics.some((x) => x.id === 'm_ruido') && !data.ruidoAdded) {
+    const i = data.metrics.findIndex((x) => x.id === 'm_luz');
+    const ruido = defaultMetrics().find((x) => x.id === 'm_ruido');
+    data.metrics.splice(i >= 0 ? i + 1 : data.metrics.length, 0, ruido);
+  }
+  data.ruidoAdded = true; // si luego la borras, no se vuelve a crear
   return data;
 }
 
