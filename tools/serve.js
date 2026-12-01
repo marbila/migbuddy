@@ -7,7 +7,8 @@ const path = require('path');
 const os = require('os');
 
 const ROOT = path.join(__dirname, '..');
-const PORT = Number(process.env.PORT) || 8080;
+const portArg = process.argv.find((a) => a.startsWith('--port='));
+const PORT = Number(portArg?.split('=')[1]) || Number(process.env.PORT) || 8080;
 const LAN = process.argv.includes('--red');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',

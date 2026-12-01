@@ -177,7 +177,7 @@ export const confirmModal = (title, html, okLabel = 'Sí', cls = 'primary') =>
 export async function saveFile(filename, text, mime) {
   const blob = new Blob([text], { type: mime });
   const file = new File([blob], filename, { type: mime });
-  // En iPhone, la hoja de compartir permite «Guardar en Archivos» o abrir en Calendario.
+  // En iPhone, la hoja de compartir permite «Guardar en Archivos».
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title: filename }); return; }
     catch (e) { if (e.name === 'AbortError') return; }
@@ -188,20 +188,4 @@ export async function saveFile(filename, text, mime) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
-}
-
-// Evento de calendario con alarma, para recordar un control aunque la app esté cerrada.
-export function icsReminder({ title, description, atISO }) {
-  const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-  const start = new Date(atISO);
-  const end = new Date(start.getTime() + 10 * 60000);
-  return [
-    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//MigBuddy//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-    'BEGIN:VEVENT',
-    `UID:${Date.now()}-${Math.random().toString(36).slice(2)}@migbuddy`,
-    `DTSTAMP:${fmt(new Date())}`, `DTSTART:${fmt(start)}`, `DTEND:${fmt(end)}`,
-    `SUMMARY:${title}`, `DESCRIPTION:${description}`,
-    'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${title}`, 'TRIGGER:PT0M', 'END:VALARM',
-    'END:VEVENT', 'END:VCALENDAR',
-  ].join('\r\n');
 }

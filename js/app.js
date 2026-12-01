@@ -3,8 +3,9 @@ import * as S from './store.js';
 import {
   esc, fmtDateTime, fmtDate, fmtTime, fmtDuration, fmtAgo, toLocalInput, fromLocalInput, todayKey,
   metricField, painField, bindMetricInputs, readMetricValues, formatValue,
-  toast, modal, confirmModal, saveFile, icsReminder,
+  toast, modal, confirmModal, saveFile,
 } from './ui.js';
+import { notifySupport, askPermission, showNotification } from './notify.js';
 
 const app = document.getElementById('app');
 bindMetricInputs(app);
@@ -118,7 +119,7 @@ function activeHome(ep) {
         <p class="muted">Empezó ${esc(fmtDateTime(ep.startedAt))}</p>
         ${lastMed ? `<div class="kv"><span>Última medicación</span><span>${esc(lastMed.name)} ${esc(lastMed.dose)} · ${esc(fmtTime(lastMed.at))}</span></div>` : ''}
         ${ck && !due ? `<div class="kv"><span>Control ${ck.n}</span><span>${esc(fmtTime(ck.dueAt))} · en <span data-until="${esc(ck.dueAt)}">${esc(fmtDuration(new Date(ck.dueAt) - Date.now()))}</span></span></div>
-          <button class="btn ghost" data-do="ics" style="margin-top:8px">Añadir aviso al Calendario</button>` : ''}
+          <p class="small muted" style="margin:8px 0 0">Te avisaré si la app sigue abierta. Si vas a cerrarla, pide a Siri: «temporizador de ${esc(siriDuration(new Date(ck.dueAt) - Date.now()))}».</p>` : ''}
         ${!ep.meds.length ? `<p class="small muted" style="margin-top:8px">Cuando tomes la medicación, regístrala: ${esc(fmtDuration(settings.checkin1Minutes * 60000))} después te preguntaré cómo estás.</p>` : ''}
       </div>
       <a class="btn primary big" href="#/episodio/${ep.id}/medicacion">Tomé medicación</a>
@@ -131,16 +132,16 @@ function activeHome(ep) {
         <a class="btn" href="#/episodio/${ep.id}/cerrar">Cerrar episodio</a>
       </div>
     `,
-    mount(root) {
-      root.querySelector('[data-do=ics]')?.addEventListener('click', () => {
-        saveFile(`control-${ck.n}.ics`, icsReminder({
-          title: `MigBuddy: control ${ck.n}`,
-          description: 'Abre MigBuddy y responde: ¿cómo te encuentras?',
-          atISO: ck.dueAt,
-        }), 'text/calendar');
-      });
-    },
   };
+}
+
+// «2 horas y 15 minutos», para dictárselo a Siri.
+function siriDuration(ms) {
+  const total = Math.max(1, Math.round(ms / 60000));
+  const h = Math.floor(total / 60), m = total % 60;
+  const hs = h ? `${h} hora${h > 1 ? 's' : ''}` : '';
+  const mins = m ? `${m} minuto${m > 1 ? 's' : ''}` : '';
+  return [hs, mins].filter(Boolean).join(' y ');
 }
 
 function episodeListItem(ep) {
@@ -225,6 +226,7 @@ function medView(epId, q) {
       }));
       root.querySelector('form').addEventListener('submit', (e) => {
         e.preventDefault();
+        askPermission(); // la primera vez, iOS pide permiso para notificar los controles
         const at = pickedTime(root.querySelector('#mat'));
         S.addMed(epId, { name: name.value, dose: dose.value, at, step });
         const ck = S.pendingCheckin(S.getEpisode(epId));
@@ -496,6 +498,13 @@ function settingsView() {
         <button class="btn" type="submit">Guardar</button>
       </form>
 
+      <h2>Notificaciones</h2>
+      <div class="card">
+        <p class="small" data-notify-status></p>
+        <button class="btn" data-do="notify" hidden>Activar notificaciones</button>
+        <button class="btn ghost" data-do="notify-test" hidden>Probar notificación</button>
+      </div>
+
       <h2>Copia de seguridad</h2>
       <div class="card">
         <p class="small">Tus datos solo están en este dispositivo, dentro de la app. Si borras la app o los datos de Safari, se pierden. Haz una copia de vez en cuando y guárdala en Archivos o iCloud Drive.</p>
@@ -531,6 +540,22 @@ function settingsView() {
         if (!ok) { e.target.value = ''; return; }
         try { S.importJSON(await file.text()); toast('Copia importada'); render(); }
         catch (err) { toast(err.message || 'No se pudo importar'); }
+      });
+      const paintNotify = () => {
+        const st = notifySupport();
+        root.querySelector('[data-notify-status]').textContent = {
+          granted: 'Activadas. Te avisaré cuando toque un control mientras la app esté abierta o en segundo plano. Con la app cerrada, verás el aviso al abrirla.',
+          default: 'Desactivadas. Actívalas para que te avise cuando toque un control.',
+          denied: 'Bloqueadas. Para activarlas: Ajustes del iPhone → Notificaciones → MigBuddy.',
+          unsupported: 'No disponibles aquí. En iPhone, instala la app en la pantalla de inicio (iOS 16.4 o posterior) y vuelve a esta pantalla.',
+        }[st];
+        root.querySelector('[data-do=notify]').hidden = st !== 'default';
+        root.querySelector('[data-do=notify-test]').hidden = st !== 'granted';
+      };
+      paintNotify();
+      root.querySelector('[data-do=notify]').addEventListener('click', async () => { await askPermission(); paintNotify(); });
+      root.querySelector('[data-do=notify-test]').addEventListener('click', () => {
+        showNotification('MigBuddy', { body: 'Así te avisaré cuando toque un control.', url: '#/', tag: 'test' });
       });
       S.requestPersistence().then((ok) => {
         root.querySelector('[data-persist]').textContent = ok
@@ -603,8 +628,32 @@ function tick() {
 setInterval(tick, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !parseRoute().parts.length) render(); });
 
+// ---------- aviso de controles ----------
+// Programa un temporizador para el próximo control mientras la app esté viva.
+const notified = new Set();
+let notifyTimer;
+function scheduleCheckinNotice() {
+  clearTimeout(notifyTimer);
+  const ep = S.openEpisode();
+  const ck = S.pendingCheckin(ep);
+  if (!ck) return;
+  const ms = new Date(ck.dueAt).getTime() - Date.now();
+  notifyTimer = setTimeout(() => checkinDue(ep, ck), Math.max(0, Math.min(ms, 2 ** 31 - 1)));
+}
+function checkinDue(ep, ck) {
+  if (notified.has(ck.id)) return;
+  notified.add(ck.id);
+  const url = `#/episodio/${ep.id}/control/${ck.id}`;
+  // App a la vista en la pantalla de inicio: basta con el aviso grande.
+  if (!document.hidden && !parseRoute().parts.length) return render();
+  showNotification(`Toca el control ${ck.n}`, { body: '¿Cómo te encuentras? Toca para responder.', url, tag: ck.id });
+  if (!document.hidden) toast(`Toca el control ${ck.n}`);
+}
+S.onChange(scheduleCheckinNotice);
+
 // ---------- arranque ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker no registrado', e));
 }
 render();
+scheduleCheckinNotice();

@@ -1,6 +1,6 @@
 // Service worker: guarda la app para que funcione sin conexión.
 // Sube CACHE_VERSION cada vez que cambies archivos de la app.
-const CACHE_VERSION = 'migbuddy-v3';
+const CACHE_VERSION = 'migbuddy-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const ASSETS = [
   './js/app.js',
   './js/store.js',
   './js/ui.js',
+  './js/notify.js',
   './icons/icon.svg',
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
@@ -26,6 +27,23 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k))))
   );
   self.clients.claim();
+});
+
+// Al tocar una notificación, abre la app en la pantalla del control.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url || './', self.registration.scope).href;
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const w of wins) {
+      if ('focus' in w) {
+        await w.focus();
+        if ('navigate' in w) await w.navigate(url);
+        return;
+      }
+    }
+    await self.clients.openWindow(url);
+  })());
 });
 
 // Red primero (para recibir actualizaciones) y caché si no hay conexión.

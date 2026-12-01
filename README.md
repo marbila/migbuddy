@@ -10,6 +10,7 @@ App web instalable (PWA) para registrar migrañas desde el iPhone. Uso personal.
 - Métricas configurables: nombre, tipo (escala 1-10, sí/no, número, texto, hora), fases donde se preguntan, activar u ocultar, ordenar.
 - Episodio en curso: inicio con un toque, síntomas, medicación y cierre.
 - Controles tras la medicación: control 1 a las 2 h de la primera toma y control 2 a las 3 h del control 1 (configurable). En cada control: dolor 0-10 y si tomas otra medicación.
+- Notificación cuando toca un control (sin servidor: solo con la app abierta o en segundo plano; con la app cerrada, aviso al abrirla).
 - Aviso para cerrar un episodio que lleva mucho tiempo abierto.
 - Registro de episodios pasados.
 - Pregunta «¿es uno nuevo?» si el episodio anterior es de hace menos de 3 días, con opción de continuar o unir.
