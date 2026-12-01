@@ -247,7 +247,7 @@ const STEPS = [
   { key: 'lugar', q: '¿Dónde estabas cuando empezó?', ids: ['m_lugar'] },
   { key: 'sintomas', q: '¿Qué síntomas tienes?', rest: 'during' },
   { key: 'desencadenantes', q: '¿Qué crees que lo ha provocado?', ids: ['m_desencadenantes'] },
-  { key: 'previo', q: '¿Lo notaste venir?', rest: 'early', first: 'm_prodromo' },
+  { key: 'previo', q: '¿Lo notaste venir?', rest: 'early', first: 'm_prodromo', also: ['m_palabras'] },
   { key: 'regla', q: '¿Tienes la regla?', ids: ['m_regla_ep'] },
   { key: 'alivio', q: '¿Qué has probado para aliviarlo?', ids: ['m_alivio'] },
   { key: 'actividades', q: '¿Cómo ha afectado a lo que hacías?', ids: ['m_afectacion'] },
@@ -267,6 +267,8 @@ function wizardSteps() {
     let ms = step.ids
       ? step.ids.map((id) => S.getMetric(id)).filter((m) => m?.active)
       : S.activeMetrics(step.rest).filter((m) => !claimed.has(m.id) && !used.has(m.id));
+    // `also`: métricas que se preguntan en este paso aunque ya salieran en otro (cada fase guarda su valor).
+    if (step.also) ms = [...step.also.map((id) => S.getMetric(id)).filter((m) => m?.active && m.phases.includes(step.rest) && !ms.includes(m)), ...ms];
     if (step.first) ms = [...ms.filter((m) => m.id === step.first), ...ms.filter((m) => m.id !== step.first)];
     ms.forEach((m) => used.add(m.id));
     if (ms.length) out.push({ ...step, metrics: ms, phase: step.rest });
@@ -282,7 +284,12 @@ function wizardView(epId, n) {
   const step = steps[n - 1];
   if (!step) return notFound();
   const total = steps.length;
-  const values = S.episodeValues(ep);
+  // Cada métrica muestra lo que ya respondiste en la fase de este paso.
+  const values = {};
+  for (const m of step.metrics) {
+    const v = S.episodeValues(ep, step.phase || m.phases[0])[m.id];
+    if (v !== undefined) values[m.id] = v;
+  }
   const single = step.metrics.length === 1;
   const body = step.note
     ? `<div class="field"><textarea id="wn" rows="7" placeholder="${esc(t('Escribe lo que quieras recordar'))}"></textarea>
@@ -599,7 +606,7 @@ function mountDailyMeds(root) {
 function closeView(epId) {
   const ep = S.getEpisode(epId);
   if (!ep) return missing();
-  const answered = S.episodeValues(ep);
+  const answered = S.episodeValues(ep, 'closing');
   const ms = S.activeMetrics('closing').filter((m) => answered[m.id] === undefined); // lo ya respondido no se repite
   return {
     html: `

@@ -55,6 +55,7 @@ export function metricField(metric, value) {
   const id = esc(metric.id);
   const head = `<div class="field" data-metric="${id}" data-type="${metric.type}">
     <div class="label">${esc(t(metric.name))}${metric.unit ? ` <span class="muted small">(${esc(t(metric.unit))})</span>` : ''}</div>
+    ${metric.hint ? `<div class="hint" style="margin:-4px 0 8px">${esc(t(metric.hint))}</div>` : ''}
     <input type="hidden" name="${id}" value="${esc(v)}">`;
   let body = '';
   switch (metric.type) {

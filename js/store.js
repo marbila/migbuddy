@@ -74,7 +74,7 @@ function defaultMetrics() {
     m('m_aura', 'Aura', 'boolean', ['early']),
     m('m_bostezos', 'Bostezos', 'boolean', ['early']),
     m('m_cuello', 'Cuello rígido', 'boolean', ['early']),
-    m('m_palabras', 'Anomia', 'scale', ['early', 'during']),
+    m('m_palabras', 'Anomia', 'scale', ['early', 'during', 'closing', 'daily'], { hint: 'No me salen las palabras, no sé cómo se llaman las cosas' }),
     m('m_intensidad', 'Intensidad del dolor', 'scale', ['during']),
     m('m_zona', 'Zona del dolor', 'multi', ['during'], { options: [...ZONAS], allowOther: true }),
     m('m_nauseas', 'Náuseas', 'boolean', ['during']),
@@ -162,6 +162,12 @@ function migrate(data) {
   // Métricas por defecto añadidas en versiones nuevas. Cada una se añade una sola vez:
   // si luego la borras, no se vuelve a crear.
   data.seededMetrics ??= data.metrics.map((x) => x.id).concat(data.ruidoAdded ? ['m_ruido'] : []);
+  const anomia = data.metrics.find((x) => x.id === 'm_palabras');
+  if (anomia && !data.seededMetrics.includes('m_palabras:fases')) {
+    for (const p of ['early', 'during', 'closing', 'daily']) if (!anomia.phases.includes(p)) anomia.phases.push(p);
+    anomia.hint ??= 'No me salen las palabras, no sé cómo se llaman las cosas';
+    data.seededMetrics.push('m_palabras:fases');
+  }
   delete data.ruidoAdded;
   const after = (ref) => (list) => { const i = list.findIndex((x) => x.id === ref); return i >= 0 ? i + 1 : list.length; };
   const additions = [
@@ -335,10 +341,11 @@ export function saveStepValues(episodeId, phase, values, metricIds) {
   save();
 }
 
-// Valores de un episodio juntando todas sus entradas (las más recientes ganan).
-export function episodeValues(ep) {
+// Valores de un episodio juntando sus entradas (las más recientes ganan). Con `phase`, solo los de esa fase.
+export function episodeValues(ep, phase) {
   const out = {};
-  for (const e of [...(ep?.entries || [])].sort((a, b) => a.at.localeCompare(b.at))) Object.assign(out, e.values);
+  const entries = (ep?.entries || []).filter((e) => !phase || e.phase === phase);
+  for (const e of [...entries].sort((a, b) => a.at.localeCompare(b.at))) Object.assign(out, e.values);
   return out;
 }
 
