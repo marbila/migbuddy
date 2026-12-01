@@ -160,7 +160,7 @@ function episodeListItem(ep) {
   return `<a class="list-item" href="#/episodio/${ep.id}">
     <div><div>${esc(fmtDate(ep.startedAt))}</div>
       <div class="meta">${esc(fmtTime(ep.startedAt))} · ${esc(dur)}${ep.meds.length ? ` · ${ep.meds.length} medicación${ep.meds.length > 1 ? 'es' : ''}` : ''}${ep.source === 'past' ? ' · registrado después' : ''}</div></div>
-    ${max ? `<span class="tag accent">${max}/10</span>` : !ep.endedAt ? '<span class="tag accent">abierto</span>' : ''}
+    ${max ? `<span class="tag value">${max}/10</span>` : !ep.endedAt ? '<span class="tag value">abierto</span>' : ''}
   </a>`;
 }
 
@@ -330,7 +330,7 @@ function dailyMedsCard() {
       const late = !taken && m.time && m.time <= now;
       return `<button type="button" class="list-item daily-med ${taken ? 'taken' : ''} ${late ? 'late' : ''}" data-dailymed="${m.id}" style="width:100%;font:inherit;text-align:left">
         <div><div>${esc(m.name)} <span class="meta">${esc(m.dose)}</span></div>
-          <div class="meta">${taken ? `Tomada a las ${esc(fmtTime(taken.at))}` : m.time ? `${late ? 'Pendiente · ' : ''}${esc(m.time)}` : 'Sin hora'}</div></div>
+          <div class="meta when">${taken ? `Tomada a las ${esc(fmtTime(taken.at))}` : m.time ? `${late ? 'Pendiente · ' : ''}${esc(m.time)}` : 'Sin hora'}</div></div>
         <span class="check" aria-hidden="true">${taken ? '✓' : ''}</span></button>`;
     }).join('')}`;
 }

@@ -1,4 +1,9 @@
-/* MigBuddy: tema oscuro, botones grandes, pensado para usar con dolor. */
+/* MigBuddy: tema oscuro, botones grandes, pensado para usar con dolor.
+   Paleta con papeles fijos:
+   - Turquesa (--accent): ACTUAR y HECHO. Botones principales, episodio en curso, aviso de control, medicación tomada.
+   - Lila (--lilac): ELEGIR y PENDIENTE. Opciones marcadas, escalas, etiquetas de valores, avisos suaves.
+   - Rojo (--danger): solo acciones de borrar.
+   Nada más: el resto son grises del fondo. */
 :root {
   --bg: #0f1218;
   --surface: #171c26;
@@ -8,9 +13,12 @@
   --muted: #9aa4b5;
   --accent: #6fd3c1;
   --accent-ink: #0c2a25;
+  --accent-soft: #13302b;
   --lilac: #a99cf0;
-  --warn: #f2b86b;
+  --lilac-ink: #1d1640;
+  --lilac-soft: #232038;
   --danger: #ef7b7b;
+  --danger-border: #5a2d2d;
   --radius: 16px;
   --tap: 56px;
   color-scheme: dark;
@@ -64,12 +72,11 @@ p { margin: 0 0 12px; }
   margin-bottom: 14px;
 }
 .card.highlight { border-color: var(--accent); }
-.card.warn { border-color: var(--warn); }
 .banner {
   border-radius: var(--radius); padding: 14px 16px; margin-bottom: 14px;
-  background: #2a2316; border: 1px solid var(--warn); color: #ffe3bd;
+  background: var(--lilac-soft); border: 1px solid var(--lilac); color: var(--text);
 }
-.banner.due { background: #13302b; border-color: var(--accent); color: #d4fff6; }
+.banner.due { background: var(--accent-soft); border-color: var(--accent); }
 
 /* ---------- botones ---------- */
 .btn {
@@ -84,7 +91,7 @@ p { margin: 0 0 12px; }
 .btn:active { transform: scale(.98); }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .btn.big { min-height: 88px; font-size: 22px; border-radius: 20px; }
-.btn.danger { color: var(--danger); border-color: #5a2d2d; }
+.btn.danger { color: var(--danger); border-color: var(--danger-border); }
 .btn.ghost { background: transparent; }
 .btn.inline { display: inline-flex; width: auto; min-height: 44px; margin: 0; }
 .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -102,7 +109,7 @@ input[type=text], input[type=number], input[type=time], input[type=datetime-loca
   font: inherit; font-size: 17px; /* 17px evita el zoom automático de iOS */
 }
 textarea { min-height: 96px; resize: vertical; }
-input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--lilac); outline-offset: 1px; }
 
 /* escala 1-10 */
 .scale { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
@@ -112,14 +119,12 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   background: var(--surface-2); color: var(--text); font: inherit; font-weight: 700; font-size: 19px;
   touch-action: manipulation;
 }
-.scale button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-.scale button[data-v="7"].on, .scale button[data-v="8"].on { background: var(--warn); border-color: var(--warn); color: #2b1d05; }
-.scale button[data-v="9"].on, .scale button[data-v="10"].on { background: var(--danger); border-color: var(--danger); color: #2b0b0b; }
+.scale button.on { background: var(--lilac); color: var(--lilac-ink); border-color: var(--lilac); }
 .scale-legend { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 6px; }
 
 /* sí / no */
 .choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.choice button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.choice button.on { background: var(--lilac); color: var(--lilac-ink); border-color: var(--lilac); }
 
 /* opciones (elegir una) */
 .opts { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -128,7 +133,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
   font: inherit; font-weight: 600; touch-action: manipulation;
 }
-.opts button.on { background: var(--lilac); color: #1d1640; border-color: var(--lilac); }
+.opts button.on { background: var(--lilac); color: var(--lilac-ink); border-color: var(--lilac); }
 
 /* número con +/- */
 .stepper { display: grid; grid-template-columns: 56px 1fr 56px; gap: 8px; align-items: center; }
@@ -143,10 +148,10 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border);
   background: var(--surface-2); color: var(--text); font: inherit; font-size: 16px;
 }
-.chip.on { background: var(--lilac); color: #1d1640; border-color: var(--lilac); }
+.chip.on { background: var(--lilac); color: var(--lilac-ink); border-color: var(--lilac); }
 
 .checks label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-.checks input { width: 22px; height: 22px; accent-color: var(--accent); }
+.checks input { width: 22px; height: 22px; accent-color: var(--lilac); }
 
 /* ---------- episodio activo ---------- */
 .timer { font-size: 40px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
@@ -154,7 +159,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .kv:first-child { border-top: 0; }
 .kv span:first-child { color: var(--muted); }
 .tag { display: inline-block; font-size: 13px; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
-.tag.accent { background: #13302b; color: var(--accent); }
+.tag.value { background: var(--lilac-soft); color: var(--lilac); }
 
 .timeline { list-style: none; padding: 0; margin: 0; }
 .timeline li { padding: 10px 0; border-top: 1px solid var(--border); }
@@ -181,8 +186,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 }
 .daily-med.taken .check { background: var(--accent); border-color: var(--accent); }
 .daily-med.taken > div:first-child { opacity: .7; }
-.daily-med.late { border-color: var(--warn); }
-.daily-med.late .meta { color: var(--warn); }
+.daily-med.late { border-color: var(--lilac); }
+.daily-med.late .when { color: var(--lilac); }
 
 .med-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
 .med-row input[type=datetime-local] { grid-column: 1 / -1; }
