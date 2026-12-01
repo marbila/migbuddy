@@ -10,16 +10,38 @@ import { notifySupport, askPermission, showNotification } from './notify.js';
 const app = document.getElementById('app');
 bindMetricInputs(app);
 
-// Selector Migraña / Dolor de cabeza.
-const kindPicker = (kind = 'migraine') => `<div class="seg" role="group" aria-label="Tipo">${Object.entries(S.KINDS)
-  .map(([k, label]) => `<button type="button" data-kind="${k}" class="${k === kind ? 'on' : ''}" aria-pressed="${k === kind}">${esc(label)}</button>`).join('')}</div>`;
-const pickedKind = (root) => root.querySelector('.seg [data-kind].on')?.dataset.kind || 'migraine';
-const kindName = (ep) => S.KINDS[ep.kind] || S.KINDS.migraine;
+// Tipo de ataque: lista de tipos + los escritos antes + «Otro tipo» para escribir uno nuevo.
+const kindList = () => [...Object.keys(S.KINDS), ...S.customKinds()];
+const kindName = (ep) => S.kindLabel(ep.kind);
+const kindClass = (k) => (k === 'migraine' ? 'm' : S.NO_PAIN_KINDS.includes(k) ? 'p' : 'h');
+function kindPicker(kind = 'unknown') {
+  const list = kindList();
+  if (kind && !list.includes(kind)) list.push(kind); // tipo antiguo que ya no está en la lista
+  return `<div class="opts kind-pick" role="group" aria-label="Tipo">${list.map((k) =>
+    `<button type="button" data-kind="${esc(k)}" class="${k === kind ? 'on' : ''}" aria-pressed="${k === kind}">${esc(S.kindLabel(k))}</button>`).join('')}
+    <button type="button" data-kind="__other" aria-pressed="false">+ Otro tipo</button></div>
+    <input type="text" data-kind-other placeholder="Escribe el tipo" hidden style="margin-top:8px">`;
+}
+function pickedKind(root) {
+  const on = root.querySelector('.kind-pick [data-kind].on');
+  if (!on) return 'unknown';
+  if (on.dataset.kind === '__other') return root.querySelector('[data-kind-other]').value.trim() || 'unknown';
+  return on.dataset.kind;
+}
 app.addEventListener('click', (e) => {
-  const b = e.target.closest('.seg [data-kind]');
+  const b = e.target.closest('.kind-pick [data-kind]');
   if (!b) return;
-  b.parentElement.querySelectorAll('[data-kind]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
-  b.parentElement.dispatchEvent(new Event('kindchange', { bubbles: true }));
+  const pick = b.parentElement;
+  pick.querySelectorAll('[data-kind]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+  const other = pick.nextElementSibling;
+  other.hidden = b.dataset.kind !== '__other';
+  if (!other.hidden) return other.focus();
+  pick.dispatchEvent(new Event('kindchange', { bubbles: true }));
+});
+app.addEventListener('change', (e) => {
+  if (e.target.matches('[data-kind-other]') && e.target.value.trim()) {
+    e.target.previousElementSibling.dispatchEvent(new Event('kindchange', { bubbles: true }));
+  }
 });
 
 // ---------- navegación ----------
@@ -42,6 +64,7 @@ function render() {
   else if (a === 'episodio' && c === 'cerrar') view = closeView(b);
   else if (a === 'episodio' && c === 'nota') view = noteView(b);
   else if (a === 'pasado') view = pastView();
+  else if (a === 'empezar') view = startView();
   else if (a === 'diario') view = dailyView(q.fecha);
   else if (a === 'historial') view = historyView();
   else if (a === 'ajustes') view = settingsView();
@@ -76,7 +99,7 @@ function greeting() {
 // Días con dolor de un mes (m: 0-11) a partir de S.painDays().
 function monthStats(days, y, m) {
   const prefix = `${y}-${String(m + 1).padStart(2, '0')}-`;
-  const ks = Object.keys(days).filter((k) => k.startsWith(prefix));
+  const ks = Object.keys(days).filter((k) => k.startsWith(prefix) && days[k] !== 'phase');
   return { pain: ks.length, migraine: ks.filter((k) => days[k] === 'migraine').length };
 }
 
@@ -91,7 +114,7 @@ function weeksStrip(days) {
     const d = new Date(start);
     d.setDate(start.getDate() + i);
     const kind = days[todayKey(d)];
-    const cls = [kind === 'migraine' ? 'm' : kind === 'headache' ? 'h' : '', d > today ? 'future' : '', d.getTime() === today.getTime() ? 'today' : ''].join(' ');
+    const cls = [{ migraine: 'm', headache: 'h', phase: 'p' }[kind] || '', d > today ? 'future' : '', d.getTime() === today.getTime() ? 'today' : ''].join(' ');
     cells.push(`<span class="${cls}">${d.getDate()}</span>`);
   }
   return `<div class="weeks" aria-label="Últimas 4 semanas">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((x) => `<b>${x}</b>`).join('')}${cells.join('')}</div>`;
@@ -104,9 +127,10 @@ function idleHome() {
   const days = S.painDays();
   const now = new Date();
   const from = new Date(now); from.setDate(now.getDate() - 29);
-  const recentKeys = Object.keys(days).filter((k) => k >= todayKey(from) && k <= todayKey(now));
+  const painKeys = Object.keys(days).filter((k) => days[k] !== 'phase'); // pródromo/postdromo no son días de dolor
+  const recentKeys = painKeys.filter((k) => k >= todayKey(from) && k <= todayKey(now));
   const month = { pain: recentKeys.length, migraine: recentKeys.filter((k) => days[k] === 'migraine').length };
-  const lastKey = Object.keys(days).sort().at(-1);
+  const lastKey = painKeys.sort().at(-1);
   let since = null;
   if (lastKey) {
     const [y, mo, da] = lastKey.split('-').map(Number);
@@ -124,14 +148,11 @@ function idleHome() {
           <div class="stat"><div class="num">${since ?? '–'}</div><div class="lbl">días sin dolor</div></div>
         </div>
         ${weeksStrip(days)}
-        <div class="legend"><span><i class="m"></i>Migraña</span><span><i class="h"></i>Dolor de cabeza</span></div>
+        <div class="legend"><span><i class="m"></i>Migraña</span><span><i class="h"></i>Otro dolor</span><span><i class="p"></i>Pródromo o postdromo</span></div>
       </div>
 
       <h3 class="sec">¿Empieza algo?</h3>
-      <div class="start-grid">
-        <button class="tile primary" data-start="migraine">${icon('bolt')}<strong>Migraña</strong><span>Empieza ahora</span></button>
-        <button class="tile" data-start="headache">${icon('cloud')}<strong>Dolor de cabeza</strong><span>Empieza ahora</span></button>
-      </div>
+      <a class="tile primary wide" href="#/empezar">${icon('bolt')}<strong>Empieza un registro</strong><span>Migraña, cefalea… lo eliges al empezar</span></a>
       <div class="link-list">
         <a href="#/pasado">${icon('calendar')}<span class="grow">Registrar uno pasado</span>${icon('chevron')}</a>
         <a href="#/diario">${icon('book')}<span class="grow">Diario de hoy</span>${today ? '<span class="tag done">hecho</span>' : ''}${icon('chevron')}</a>
@@ -142,14 +163,38 @@ function idleHome() {
       <div class="sec-head"><h3 class="sec">Últimos registros</h3>${all.length > last.length ? '<a href="#/historial">Ver todo</a>' : ''}</div>
       ${last.length ? last.map(episodeListItem).join('') : '<div class="card empty-card">Aquí verás tus migrañas y dolores de cabeza.</div>'}
     `,
+    mount: mountDailyMeds,
+  };
+}
+
+// ---------- empezar: ¿qué tipo de ataque es? ----------
+function startView() {
+  if (S.openEpisode()) return { html: '<p class="empty">Ya hay un episodio en curso.</p><a class="btn" href="#/">Volver al inicio</a>' };
+  return {
+    html: `
+      <h1>¿Qué tipo de ataque es?</h1>
+      <p class="muted small">Si aún no lo sabes, elige «No lo sé aún». Podrás cambiarlo después.</p>
+      <div class="link-list type-list">${kindList().map((k) =>
+        `<button type="button" data-start="${esc(k)}"><span class="kind-dot ${kindClass(k)}" aria-hidden="true"></span><span class="grow">${esc(S.kindLabel(k))}</span>${icon('chevron')}</button>`).join('')}</div>
+      <form class="card form-card" data-form="other" style="margin-top:14px">
+        <div class="field"><label for="ok">Otro tipo</label>
+          <input id="ok" type="text" placeholder="Ej.: cefalea por esfuerzo" autocomplete="off"></div>
+        <button class="btn" type="submit" style="margin-bottom:16px">Empezar con este tipo</button>
+      </form>
+      <a class="btn ghost" href="#/">Cancelar</a>`,
     mount(root) {
       root.querySelectorAll('[data-start]').forEach((b) => b.addEventListener('click', () => startFlow(b.dataset.start)));
-      mountDailyMeds(root);
+      root.querySelector('[data-form=other]').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const k = root.querySelector('#ok').value.trim();
+        if (!k) return toast('Escribe el tipo');
+        startFlow(k);
+      });
     },
   };
 }
 
-async function startFlow(kind = 'migraine') {
+async function startFlow(kind = 'unknown') {
   if (S.openEpisode()) return go('#/');
   const recent = S.recentEpisode();
   if (recent) {
@@ -163,16 +208,16 @@ async function startFlow(kind = 'migraine') {
         { label: 'Cancelar', value: null, cls: 'ghost' },
       ],
     });
-    if (!choice) return;
+    if (!choice) return go('#/');
     if (choice === 'same') {
       S.reopenEpisode(recent.id);
-      if (kind === 'migraine') S.setEpisodeKind(recent.id, 'migraine');
+      if (kind === 'migraine' || recent.kind === 'unknown') S.setEpisodeKind(recent.id, kind);
       toast('Episodio reabierto');
       return go(`#/episodio/${recent.id}/fase/${startPhase()}`);
     }
   }
   const ep = S.startEpisode(kind);
-  toast(`${S.KINDS[kind]}: empezó a las ${fmtTime(ep.startedAt)}`);
+  toast(`${S.kindLabel(kind)}: empezó a las ${fmtTime(ep.startedAt)}`);
   go(`#/episodio/${ep.id}/fase/${startPhase()}`);
 }
 
@@ -230,7 +275,7 @@ function episodeListItem(ep) {
   const max = intensities.length ? Math.max(...intensities) : null;
   const dur = ep.endedAt ? fmtDuration(new Date(ep.endedAt) - new Date(ep.startedAt)) : 'en curso';
   return `<a class="list-item ep-item" href="#/episodio/${ep.id}">
-    <span class="kind-dot ${ep.kind === 'headache' ? 'h' : 'm'}" aria-hidden="true"></span>
+    <span class="kind-dot ${kindClass(ep.kind)}" aria-hidden="true"></span>
     <div class="grow"><div>${esc(kindName(ep))}</div>
       <div class="meta">${esc(fmtDateTime(ep.startedAt))} · ${esc(dur)}${ep.meds.length ? ` · ${ep.meds.length} medicación${ep.meds.length > 1 ? 'es' : ''}` : ''}</div></div>
     ${max ? `<span class="tag value">${max}/10</span>` : !ep.endedAt ? '<span class="tag value">abierto</span>' : ''}
@@ -247,7 +292,11 @@ function phaseView(epId, phase) {
   const phases = isStart ? ['early', 'during'] : [phase];
   if (!phases.every((p) => S.PHASES[p])) return notFound();
   const shown = new Set(); // una métrica en varias fases solo se pregunta una vez
-  const sections = phases.map((p) => {
+  // Al empezar, la intensidad va la primera, en su propia tarjeta.
+  const intensity = isStart && !isQuick ? S.activeMetrics('during').find((m) => m.id === 'm_intensidad') : null;
+  if (intensity) shown.add(intensity.id);
+  const first = intensity ? `<section class="card form-card" data-phase="during">${metricFields([intensity])}</section>` : '';
+  const sections = first + phases.map((p) => {
     const ms = S.activeMetrics(p)
       .filter((m) => !isQuick || QUICK_METRICS.includes(m.id))
       .filter((m) => !shown.has(m.id) && shown.add(m.id));
@@ -272,9 +321,11 @@ function phaseView(epId, phase) {
     mount(root) {
       root.querySelector('form').addEventListener('submit', (e) => {
         e.preventDefault();
+        const byPhase = {};
         root.querySelectorAll('section[data-phase]').forEach((sec) => {
-          S.addEntry(epId, sec.dataset.phase, readMetricValues(sec));
+          Object.assign(byPhase[sec.dataset.phase] ??= {}, readMetricValues(sec));
         });
+        for (const p of phases) if (byPhase[p]) S.addEntry(epId, p, byPhase[p]);
         toast('Guardado');
         go(isStart ? `#/episodio/${epId}/medicacion` : '#/');
       });
@@ -482,9 +533,9 @@ function episodeView(epId) {
       <a class="btn" href="#/episodio/${ep.id}/nota">Añadir nota</a>
       <button class="btn danger" data-do="delete">Borrar episodio</button>`,
     mount(root) {
-      root.querySelector('.seg').addEventListener('kindchange', () => {
+      root.querySelector('.kind-pick').addEventListener('kindchange', () => {
         S.setEpisodeKind(epId, pickedKind(root));
-        toast(`Guardado como ${S.KINDS[pickedKind(root)].toLowerCase()}`);
+        toast(`Tipo: ${S.kindLabel(pickedKind(root))}`);
         render();
       });
       root.querySelector('[data-do=times]').addEventListener('click', () => {

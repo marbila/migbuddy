@@ -12,8 +12,21 @@ export const PHASES = {
   daily: 'Diario de factores',
 };
 
-// Tipo de episodio: se cuentan por separado los días de migraña y los de dolor de cabeza.
-export const KINDS = { migraine: 'Migraña', headache: 'Dolor de cabeza' };
+// Tipo de episodio (ataque). Además de estos, se puede escribir uno propio («Otro»):
+// en ese caso el tipo guardado es el texto escrito y se ofrece en adelante.
+export const KINDS = {
+  unknown: 'No lo sé aún',
+  migraine: 'Migraña',
+  tension: 'Cefalea tensional',
+  cluster: 'Cefalea en racimos',
+  prodrome: 'Pródromo',
+  postdrome: 'Postdromo',
+};
+// Nombres de tipos antiguos o que ya no se ofrecen en la lista.
+const OLD_KINDS = { headache: 'Dolor de cabeza' };
+// Fases de la migraña sin dolor de cabeza: no cuentan como día de dolor.
+export const NO_PAIN_KINDS = ['prodrome', 'postdrome'];
+export const kindLabel = (k) => KINDS[k] || OLD_KINDS[k] || k || KINDS.unknown;
 
 export const METRIC_TYPES = {
   scale: 'Escala 1-10',
@@ -103,6 +116,7 @@ function migrate(data) {
   data.dailyLogs ??= [];
   data.dailyMeds ??= [];
   data.dailyMedLog ??= [];
+  data.customKinds ??= [];
   data.episodes.forEach((e) => { e.quickNotes ??= []; e.kind ??= 'migraine'; });
   // Renombra métricas por defecto que el usuario no haya personalizado.
   const renames = {
@@ -248,7 +262,8 @@ export function recentEpisode(refISO = nowISO()) {
   }) || null;
 }
 
-export function startEpisode(kind = 'migraine', at = nowISO()) {
+export function startEpisode(kind = 'unknown', at = nowISO()) {
+  rememberKind(kind);
   const ep = {
     id: uid('ep'), kind, startedAt: at, endedAt: null, source: 'live',
     entries: [], meds: [], checkins: [], quickNotes: [],
@@ -354,7 +369,8 @@ export function deleteEpisode(id) {
 }
 
 // Episodio pasado completo, en una sola operación.
-export function addPastEpisode({ kind = 'migraine', startedAt, endedAt, phaseValues, meds }) {
+export function addPastEpisode({ kind = 'unknown', startedAt, endedAt, phaseValues, meds }) {
+  rememberKind(kind);
   const ep = {
     id: uid('ep'), kind, startedAt, endedAt, source: 'past',
     entries: [], meds: [], checkins: [], quickNotes: [],
@@ -398,12 +414,24 @@ export function mergeEpisodes(intoId, fromId) {
 // ---------- notas rápidas del episodio ----------
 export function setEpisodeKind(id, kind) {
   const ep = getEpisode(id);
-  if (!ep || !KINDS[kind]) return;
+  kind = String(kind || '').trim();
+  if (!ep || !kind) return;
   ep.kind = kind;
+  rememberKind(kind);
   save();
 }
 
-// Días con dolor: { 'AAAA-MM-DD': 'migraine' | 'headache' }. Si un día hubo migraña, cuenta como migraña.
+// Guarda un tipo escrito a mano para ofrecerlo la próxima vez.
+export function rememberKind(kind) {
+  if (!kind || KINDS[kind] || OLD_KINDS[kind] || data.customKinds.includes(kind)) return;
+  data.customKinds.push(kind);
+  save();
+}
+export function customKinds() { return data.customKinds; }
+
+// Días: { 'AAAA-MM-DD': 'migraine' | 'headache' | 'phase' }. Migraña gana a otro dolor de cabeza,
+// y cualquier dolor gana a 'phase' (pródromo o postdromo sin dolor, que no cuentan como día de dolor).
+// «No lo sé aún» y los tipos propios cuentan como dolor de cabeza.
 // Un episodio cuenta en todos los días que toca, desde el inicio hasta el fin (o ahora si sigue abierto).
 export function painDays() {
   const out = {};
@@ -414,7 +442,9 @@ export function painDays() {
     d.setHours(0, 0, 0, 0);
     for (let i = 0; d <= end && i < 400; i++, d.setDate(d.getDate() + 1)) {
       const k = key(d);
-      if (out[k] !== 'migraine') out[k] = ep.kind || 'migraine';
+      const v = ep.kind === 'migraine' ? 'migraine' : NO_PAIN_KINDS.includes(ep.kind) ? 'phase' : 'headache';
+      const rank = { phase: 1, headache: 2, migraine: 3 };
+      if (!out[k] || rank[v] > rank[out[k]]) out[k] = v;
     }
   }
   return out;
