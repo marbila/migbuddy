@@ -35,12 +35,12 @@ function defaultMetrics() {
     m('m_aura', 'Aura', 'boolean', ['early']),
     m('m_bostezos', 'Bostezos', 'boolean', ['early']),
     m('m_cuello', 'Cuello rígido', 'boolean', ['early']),
-    m('m_palabras', 'Me cuesta encontrar las palabras', 'scale', ['early', 'during']),
+    m('m_palabras', 'Anomia', 'scale', ['early', 'during']),
     m('m_intensidad', 'Intensidad del dolor', 'scale', ['during']),
     m('m_zona', 'Zona del dolor', 'text', ['during']),
     m('m_nauseas', 'Náuseas', 'boolean', ['during']),
     m('m_luz', 'Sensibilidad a luz o ruido', 'boolean', ['during']),
-    m('m_niebla', 'Niebla mental / cabeza espesa', 'scale', ['during', 'closing']),
+    m('m_niebla', 'Niebla mental', 'scale', ['during', 'closing']),
     m('m_eficacia', 'Eficacia de la medicación', 'scale', ['closing']),
     m('m_notas', 'Notas', 'text', ['closing']),
     m('m_sueno', 'Horas de sueño', 'number', ['daily'], { unit: 'h' }),
@@ -78,6 +78,15 @@ function migrate(data) {
   data.settings = { ...defaultData().settings, ...(data.settings || {}) };
   data.episodes ??= [];
   data.dailyLogs ??= [];
+  // Renombra métricas por defecto que el usuario no haya personalizado.
+  const renames = {
+    m_palabras: ['Me cuesta encontrar las palabras', 'Anomia'],
+    m_niebla: ['Niebla mental / cabeza espesa', 'Niebla mental'],
+  };
+  for (const [id, [oldName, newName]] of Object.entries(renames)) {
+    const metric = data.metrics.find((x) => x.id === id);
+    if (metric && metric.name === oldName) metric.name = newName;
+  }
   return data;
 }
 

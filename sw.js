@@ -1,6 +1,6 @@
 // Service worker: guarda la app para que funcione sin conexión.
 // Sube CACHE_VERSION cada vez que cambies archivos de la app.
-const CACHE_VERSION = 'migbuddy-v1';
+const CACHE_VERSION = 'migbuddy-v2';
 const ASSETS = [
   './',
   './index.html',
