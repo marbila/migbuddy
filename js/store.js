@@ -18,6 +18,7 @@ export const METRIC_TYPES = {
   number: 'Número',
   text: 'Texto',
   time: 'Hora',
+  choice: 'Opciones (elegir una)',
 };
 
 // ---------- utilidades ----------
@@ -32,6 +33,9 @@ const MIN = 60 * 1000;
 function defaultMetrics() {
   const m = (id, name, type, phases, extra = {}) => ({ id, name, type, phases, active: true, unit: '', ...extra });
   return [
+    m('m_lugar', 'Lugar', 'choice', ['early'], {
+      options: ['Casa', 'Trabajo', 'Transporte', 'Calle', 'Restaurante o bar', 'Casa de otra persona', 'Otro'],
+    }),
     m('m_aura', 'Aura', 'boolean', ['early']),
     m('m_bostezos', 'Bostezos', 'boolean', ['early']),
     m('m_cuello', 'Cuello rígido', 'boolean', ['early']),
@@ -58,6 +62,7 @@ function defaultData() {
     schemaVersion: SCHEMA_VERSION,
     createdAt: nowISO(),
     metrics: defaultMetrics(),
+    seededMetrics: defaultMetrics().map((x) => x.id),
     medications: [], // catálogo: { id, name, dose }
     settings: {
       checkin1Minutes: 120,     // control 1: tras la primera medicación
@@ -89,13 +94,21 @@ function migrate(data) {
     const metric = data.metrics.find((x) => x.id === id);
     if (metric && metric.name === oldName) metric.name = newName;
   }
-  // Luz y ruido van por separado: añade «ruido» justo después de «luz» si falta.
-  if (!data.metrics.some((x) => x.id === 'm_ruido') && !data.ruidoAdded) {
-    const i = data.metrics.findIndex((x) => x.id === 'm_luz');
-    const ruido = defaultMetrics().find((x) => x.id === 'm_ruido');
-    data.metrics.splice(i >= 0 ? i + 1 : data.metrics.length, 0, ruido);
+  // Métricas por defecto añadidas en versiones nuevas. Cada una se añade una sola vez:
+  // si luego la borras, no se vuelve a crear.
+  data.seededMetrics ??= data.metrics.map((x) => x.id).concat(data.ruidoAdded ? ['m_ruido'] : []);
+  delete data.ruidoAdded;
+  const additions = [
+    ['m_ruido', (list) => { const i = list.findIndex((x) => x.id === 'm_luz'); return i >= 0 ? i + 1 : list.length; }],
+    ['m_lugar', () => 0], // la primera
+  ];
+  for (const [id, position] of additions) {
+    if (data.seededMetrics.includes(id)) continue;
+    if (!data.metrics.some((x) => x.id === id)) {
+      data.metrics.splice(position(data.metrics), 0, defaultMetrics().find((x) => x.id === id));
+    }
+    data.seededMetrics.push(id);
   }
-  data.ruidoAdded = true; // si luego la borras, no se vuelve a crear
   return data;
 }
 

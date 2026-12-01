@@ -374,7 +374,7 @@ function pastView() {
       <form>
         <div class="field"><label for="ps">Empezó</label><input id="ps" type="datetime-local" required></div>
         <div class="field"><label for="pe">Terminó</label><input id="pe" type="datetime-local" required></div>
-        ${section('early')}${section('during', true)}${section('closing')}
+        ${section('early', true)}${section('during', true)}${section('closing')}
         <details class="section" open><summary>Medicación</summary><div class="body">
           <datalist id="medlist">${catalog.map((m) => `<option value="${esc(m.name)}">`).join('')}</datalist>
           <div data-meds>${medRow()}</div>
@@ -578,6 +578,8 @@ function metricView(id) {
         <div class="field"><label for="mt">Tipo</label>
           <select id="mt">${Object.entries(S.METRIC_TYPES).map(([k, v]) => `<option value="${k}" ${k === m.type ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
           ${isNew ? '' : '<div class="hint">Si cambias el tipo, los valores antiguos se conservan pero pueden verse raros.</div>'}</div>
+        <div class="field" data-options ${m.type === 'choice' ? '' : 'hidden'}><label for="mo">Opciones (una por línea)</label>
+          <textarea id="mo" rows="6" placeholder="Casa&#10;Trabajo&#10;Otro">${esc((m.options || []).join('\n'))}</textarea></div>
         <div class="field" data-unit ${m.type === 'number' ? '' : 'hidden'}><label for="mu">Unidad</label><input id="mu" type="text" value="${esc(m.unit)}" placeholder="Ej.: h, vasos, mg"></div>
         <div class="field checks"><div class="label">¿Dónde se pregunta?</div>
           ${Object.entries(S.PHASES).map(([k, v]) => `<label><input type="checkbox" name="ph" value="${k}" ${m.phases.includes(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('')}</div>
@@ -587,17 +589,23 @@ function metricView(id) {
         <a class="btn ghost" href="#/ajustes">Cancelar</a>
       </form>`,
     mount(root) {
-      root.querySelector('#mt').addEventListener('change', (e) => { root.querySelector('[data-unit]').hidden = e.target.value !== 'number'; });
+      root.querySelector('#mt').addEventListener('change', (e) => {
+        root.querySelector('[data-unit]').hidden = e.target.value !== 'number';
+        root.querySelector('[data-options]').hidden = e.target.value !== 'choice';
+      });
       root.querySelector('form').addEventListener('submit', (e) => {
         e.preventDefault();
         const phases = [...root.querySelectorAll('[name=ph]:checked')].map((c) => c.value);
         if (!phases.length) return toast('Elige al menos una fase');
         const type = root.querySelector('#mt').value;
+        const options = [...new Set(root.querySelector('#mo').value.split('\n').map((o) => o.trim()).filter(Boolean))];
+        if (type === 'choice' && options.length < 2) return toast('Escribe al menos dos opciones');
         S.saveMetric({
           ...m,
           id: isNew ? undefined : m.id,
           name: root.querySelector('#mn').value.trim(),
           type, phases,
+          options: type === 'choice' ? options : undefined,
           unit: type === 'number' ? root.querySelector('#mu').value.trim() : '',
           active: root.querySelector('#ma').checked,
         });

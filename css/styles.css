@@ -121,6 +121,15 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .choice button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
+/* opciones (elegir una) */
+.opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.opts button {
+  flex: 1 1 calc(50% - 8px); min-height: 52px; padding: 8px 12px; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  font: inherit; font-weight: 600; touch-action: manipulation;
+}
+.opts button.on { background: var(--lilac); color: #1d1640; border-color: var(--lilac); }
+
 /* número con +/- */
 .stepper { display: grid; grid-template-columns: 56px 1fr 56px; gap: 8px; align-items: center; }
 .stepper button { min-height: 52px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 24px; }

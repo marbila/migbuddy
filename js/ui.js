@@ -70,6 +70,10 @@ export function metricField(metric, value) {
         <input type="number" inputmode="decimal" step="any" data-bind value="${esc(v)}">
         <button type="button" data-act="step" data-d="1" aria-label="Más">+</button></div>`;
       break;
+    case 'choice':
+      body = `<div class="opts">${(metric.options || [])
+        .map((o) => `<button type="button" data-act="pick" data-v="${esc(o)}" class="${v === o ? 'on' : ''}">${esc(o)}</button>`).join('')}</div>`;
+      break;
     case 'time':
       body = `<div class="time-row"><input type="time" data-bind value="${esc(v)}">
         <button type="button" class="btn inline" data-act="now">Ahora</button></div>`;
