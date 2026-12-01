@@ -107,21 +107,44 @@ function intensityScale(v) {
   return `<div class="intensity">${rows.join('')}</div>`;
 }
 
-// Varias métricas seguidas. Las de Sí/No se juntan en un solo bloque de chips
-// («marca lo que notes»): tocar = Sí; sin marcar = no se apunta nada.
+// Escalas que se muestran siempre enteras (no son síntomas que «tienes o no»).
+const PLAIN_SCALES = ['m_intensidad', 'm_eficacia', 'm_estres'];
+const isChip = (m) => m.type === 'boolean' || (m.type === 'scale' && !PLAIN_SCALES.includes(m.id));
+
+// Varias métricas seguidas. Los síntomas se juntan en un solo bloque de botones («marca lo que notes»):
+// - Sí/No: tocar = Sí; sin marcar = no se apunta nada.
+// - Con número (p. ej. anomia): tocar despliega debajo su escala 1-10; sin número no se apunta nada.
 export function metricFields(metrics, values = {}, { boolLabel = 'Marca lo que notes' } = {}) {
-  const bools = metrics.filter((m) => m.type === 'boolean');
+  const chips = metrics.filter(isChip);
   let chipsDone = false;
   return metrics.map((m) => {
-    if (m.type !== 'boolean') return metricField(m, values[m.id]);
+    if (!isChip(m)) return metricField(m, values[m.id]);
     if (chipsDone) return '';
     chipsDone = true;
-    return `<div class="field"><div class="label">${t(boolLabel)}</div><div class="chips">${bools.map((b) => {
+    const buttons = chips.map((b) => {
       const v = values[b.id];
+      if (b.type === 'scale') {
+        const on = v !== undefined && v !== null && v !== '';
+        return `<button type="button" class="chip ${on ? 'on' : ''}" data-act="reveal" data-for="${esc(b.id)}" aria-pressed="${on}">${esc(t(b.name))}</button>`;
+      }
       const on = v === true || v === 'true';
       return `<span data-metric="${esc(b.id)}" data-type="boolean"><input type="hidden" name="${esc(b.id)}" value="${v === undefined || v === null ? '' : esc(String(v))}">` +
         `<button type="button" class="chip ${on ? 'on' : ''}" data-act="toggle" aria-pressed="${on}">${esc(t(b.name))}</button></span>`;
-    }).join('')}</div></div>`;
+    }).join('');
+    // Escala de cada síntoma con número: oculta hasta que marcas su botón.
+    const scales = chips.filter((b) => b.type === 'scale').map((b) => {
+      const v = values[b.id];
+      const on = v !== undefined && v !== null && v !== '';
+      return `<div class="chip-scale" data-metric="${esc(b.id)}" data-type="scale" ${on ? '' : 'hidden'}>
+        <div class="label">${esc(t(b.name))}: <span class="muted">${t('¿cuánto?')}</span></div>
+        ${b.hint ? `<div class="hint" style="margin:-4px 0 8px">${esc(t(b.hint))}</div>` : ''}
+        <input type="hidden" name="${esc(b.id)}" value="${on ? esc(String(v)) : ''}">
+        <div class="scale">${Array.from({ length: 10 }, (_, i) => i + 1)
+          .map((n) => `<button type="button" data-act="pick" data-v="${n}" class="${String(v) === String(n) ? 'on' : ''}">${n}</button>`).join('')}</div>
+        <div class="scale-legend"><span>${t('1 · leve')}</span><span>${t('10 · lo peor')}</span></div>
+      </div>`;
+    }).join('');
+    return `<div class="field"><div class="label">${t(boolLabel)}</div><div class="chips">${buttons}</div>${scales}</div>`;
   }).join('');
 }
 
@@ -176,6 +199,19 @@ export function painField(name = 'pain') {
 export function bindMetricInputs(root) {
   root.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-act]');
+    if (btn?.dataset.act === 'reveal') {
+      // Síntoma con número: muestra u oculta su escala. Al desmarcarlo se borra el número.
+      const box = btn.closest('.field').querySelector(`.chip-scale[data-metric="${CSS.escape(btn.dataset.for)}"]`);
+      const on = !btn.classList.contains('on');
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on);
+      box.hidden = !on;
+      if (!on) {
+        box.querySelector('input[type=hidden]').value = '';
+        box.querySelectorAll('[data-act=pick].on').forEach((b) => b.classList.remove('on'));
+      }
+      return;
+    }
     const field = btn?.closest('[data-metric]');
     if (!field) return;
     const hidden = field.querySelector('input[type=hidden]');

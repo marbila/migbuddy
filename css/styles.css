@@ -348,3 +348,7 @@ table.months td:nth-child(3) { color: var(--lilac); font-weight: 700; }
 .intensity button.on .desc { display: block; }
 .intensity .txt b.sub { visibility: hidden; }
 .intensity button.on .txt b.sub { visibility: visible; }
+
+/* escala que se despliega al marcar un síntoma con número (anomia, cansancio, niebla mental…) */
+.chip-scale { margin-top: 14px; padding: 12px; border-radius: 14px; background: var(--lilac-soft); border: 1px solid var(--border); }
+.chip-scale > .label { font-weight: 600; margin-bottom: 8px; }

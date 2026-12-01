@@ -76,6 +76,7 @@ const EN = {
   'Tu día: sueño, estrés, agua…': 'Your day: sleep, stress, water…',
   'Cómo ha ido el día, aunque no te haya dolido. Ayuda a ver qué influye en tus dolores. Hay uno por día: si vuelves, lo editas.': 'How your day went, even without pain. It helps show what affects your headaches. There is one per day: come back to edit it.',
   'Marca lo que aplique': 'Tap what applies',
+  '¿cuánto?': 'how much?',
   'Escribe el medicamento': 'Enter the medication',
   'Escribe la nota': 'Write the note',
   'Escribe un nombre': 'Enter a name',
