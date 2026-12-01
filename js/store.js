@@ -1,0 +1,361 @@
+// Almacenamiento local de MigBuddy.
+// Todos los datos viven SOLO en este dispositivo (localStorage del navegador).
+// El modelo es JSON plano y versionado para poder migrarlo después (p. ej. a Expo).
+
+const STORAGE_KEY = 'migbuddy:data';
+export const SCHEMA_VERSION = 1;
+
+export const PHASES = {
+  early: 'Señales tempranas',
+  during: 'Durante el episodio',
+  closing: 'Cierre',
+  daily: 'Diario de factores',
+};
+
+export const METRIC_TYPES = {
+  scale: 'Escala 1-10',
+  boolean: 'Sí / No',
+  number: 'Número',
+  text: 'Texto',
+  time: 'Hora',
+};
+
+// ---------- utilidades ----------
+export function uid(prefix = 'id') {
+  const rnd = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
+  return `${prefix}_${rnd.replace(/-/g, '').slice(0, 12)}`;
+}
+export const nowISO = () => new Date().toISOString();
+const MIN = 60 * 1000;
+
+// ---------- valores por defecto ----------
+function defaultMetrics() {
+  const m = (id, name, type, phases, extra = {}) => ({ id, name, type, phases, active: true, unit: '', ...extra });
+  return [
+    m('m_aura', 'Aura', 'boolean', ['early']),
+    m('m_bostezos', 'Bostezos', 'boolean', ['early']),
+    m('m_cuello', 'Cuello rígido', 'boolean', ['early']),
+    m('m_palabras', 'Me cuesta encontrar las palabras', 'scale', ['early', 'during']),
+    m('m_intensidad', 'Intensidad del dolor', 'scale', ['during']),
+    m('m_zona', 'Zona del dolor', 'text', ['during']),
+    m('m_nauseas', 'Náuseas', 'boolean', ['during']),
+    m('m_luz', 'Sensibilidad a luz o ruido', 'boolean', ['during']),
+    m('m_niebla', 'Niebla mental / cabeza espesa', 'scale', ['during', 'closing']),
+    m('m_eficacia', 'Eficacia de la medicación', 'scale', ['closing']),
+    m('m_notas', 'Notas', 'text', ['closing']),
+    m('m_sueno', 'Horas de sueño', 'number', ['daily'], { unit: 'h' }),
+    m('m_estres', 'Estrés', 'scale', ['daily']),
+    m('m_agua', 'Agua', 'number', ['daily'], { unit: 'vasos' }),
+    m('m_cafeina', 'Cafeína', 'number', ['daily'], { unit: 'tazas' }),
+    m('m_comida', 'Me salté una comida', 'boolean', ['daily']),
+    m('m_regla', 'Menstruación', 'boolean', ['daily'], { active: false }),
+  ];
+}
+
+function defaultData() {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    createdAt: nowISO(),
+    metrics: defaultMetrics(),
+    medications: [], // catálogo: { id, name, dose }
+    settings: {
+      checkin1Minutes: 120,     // control 1: tras la primera medicación
+      checkin2Minutes: 180,     // control 2: tras el control 1
+      newEpisodeWindowDays: 3,  // preguntar «¿es uno nuevo?» si el anterior es más reciente
+      closeReminderHours: 12,   // avisar para cerrar un episodio abierto
+    },
+    episodes: [],
+    dailyLogs: [],
+  };
+}
+
+// ---------- carga, guardado y migraciones ----------
+function migrate(data) {
+  // Aquí irán las migraciones cuando cambie SCHEMA_VERSION.
+  if (!data.schemaVersion) data.schemaVersion = 1;
+  data.metrics ??= defaultMetrics();
+  data.medications ??= [];
+  data.settings = { ...defaultData().settings, ...(data.settings || {}) };
+  data.episodes ??= [];
+  data.dailyLogs ??= [];
+  return data;
+}
+
+let data = load();
+
+function load() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return migrate(JSON.parse(raw));
+  } catch (e) {
+    console.error('No se pudieron leer los datos', e);
+  }
+  return defaultData();
+}
+
+const listeners = new Set();
+export function onChange(fn) { listeners.add(fn); }
+
+function save() {
+  data.updatedAt = nowISO();
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  listeners.forEach((fn) => fn());
+}
+
+export function getData() { return data; }
+export function getSettings() { return data.settings; }
+
+export function updateSettings(patch) {
+  Object.assign(data.settings, patch);
+  save();
+}
+
+// Pide al navegador que no borre los datos por falta de espacio.
+export async function requestPersistence() {
+  try {
+    if (navigator.storage?.persist) return await navigator.storage.persist();
+  } catch { /* sin soporte */ }
+  return false;
+}
+
+// ---------- métricas ----------
+export function activeMetrics(phase) {
+  return data.metrics.filter((m) => m.active && m.phases.includes(phase));
+}
+export function getMetric(id) { return data.metrics.find((m) => m.id === id); }
+
+export function saveMetric(metric) {
+  const i = data.metrics.findIndex((m) => m.id === metric.id);
+  if (i >= 0) data.metrics[i] = metric;
+  else data.metrics.push({ ...metric, id: metric.id || uid('m') });
+  save();
+}
+export function deleteMetric(id) {
+  // Los valores ya registrados se conservan en el historial.
+  data.metrics = data.metrics.filter((m) => m.id !== id);
+  save();
+}
+export function moveMetric(id, dir) {
+  const i = data.metrics.findIndex((m) => m.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= data.metrics.length) return;
+  [data.metrics[i], data.metrics[j]] = [data.metrics[j], data.metrics[i]];
+  save();
+}
+
+// ---------- catálogo de medicación ----------
+export function saveMedication(med) {
+  const i = data.medications.findIndex((m) => m.id === med.id);
+  if (i >= 0) data.medications[i] = med;
+  else data.medications.push({ ...med, id: med.id || uid('med') });
+  save();
+}
+export function deleteMedication(id) {
+  data.medications = data.medications.filter((m) => m.id !== id);
+  save();
+}
+function rememberMedication(name, dose) {
+  const n = name.trim();
+  if (!n) return;
+  const found = data.medications.find((m) => m.name.toLowerCase() === n.toLowerCase());
+  if (!found) data.medications.push({ id: uid('med'), name: n, dose: dose || '' });
+}
+
+// ---------- episodios ----------
+const byStartDesc = (a, b) => b.startedAt.localeCompare(a.startedAt);
+
+export function episodes() { return [...data.episodes].sort(byStartDesc); }
+export function getEpisode(id) { return data.episodes.find((e) => e.id === id); }
+export function openEpisode() { return episodes().find((e) => !e.endedAt) || null; }
+
+// Último episodio cerrado que terminó dentro de la ventana de «¿es uno nuevo?».
+export function recentEpisode(refISO = nowISO()) {
+  const windowMs = data.settings.newEpisodeWindowDays * 24 * 60 * MIN;
+  const ref = new Date(refISO).getTime();
+  return episodes().find((e) => {
+    if (!e.endedAt) return false;
+    const end = new Date(e.endedAt).getTime();
+    const start = new Date(e.startedAt).getTime();
+    return Math.abs(ref - end) <= windowMs || Math.abs(ref - start) <= windowMs;
+  }) || null;
+}
+
+export function startEpisode(at = nowISO()) {
+  const ep = {
+    id: uid('ep'), startedAt: at, endedAt: null, source: 'live',
+    entries: [], meds: [], checkins: [], notes: '',
+  };
+  data.episodes.push(ep);
+  save();
+  return ep;
+}
+
+export function reopenEpisode(id) {
+  const ep = getEpisode(id);
+  if (!ep) return null;
+  ep.endedAt = null;
+  ep.reopenedAt = nowISO();
+  save();
+  return ep;
+}
+
+export function addEntry(episodeId, phase, values, at = nowISO()) {
+  const ep = getEpisode(episodeId);
+  const clean = cleanValues(values);
+  if (!ep || !Object.keys(clean).length) return;
+  ep.entries.push({ id: uid('en'), at, phase, values: clean });
+  save();
+}
+
+export function addMed(episodeId, { name, dose, at = nowISO(), step = 'extra' }) {
+  const ep = getEpisode(episodeId);
+  if (!ep || !name?.trim()) return;
+  ep.meds.push({ id: uid('md'), at, name: name.trim(), dose: (dose || '').trim(), step });
+  rememberMedication(name, dose);
+  // Protocolo: el control 1 se programa tras la primera medicación del episodio.
+  if (ep.source === 'live' && !ep.endedAt && ep.checkins.length === 0) {
+    ep.checkins.push({
+      id: uid('ck'), n: 1,
+      dueAt: new Date(new Date(at).getTime() + data.settings.checkin1Minutes * MIN).toISOString(),
+      doneAt: null,
+    });
+  }
+  save();
+}
+
+export function deleteMed(episodeId, medId) {
+  const ep = getEpisode(episodeId);
+  if (!ep) return;
+  ep.meds = ep.meds.filter((m) => m.id !== medId);
+  save();
+}
+
+export function pendingCheckin(ep) {
+  return ep?.checkins.find((c) => !c.doneAt) || null;
+}
+
+export function completeCheckin(episodeId, checkinId, { pain, tookMed }) {
+  const ep = getEpisode(episodeId);
+  const ck = ep?.checkins.find((c) => c.id === checkinId);
+  if (!ck) return;
+  ck.doneAt = nowISO();
+  ck.pain = pain;
+  ck.tookMed = !!tookMed;
+  // Tras el control 1 se programa el control 2, salvo que ya no haya dolor.
+  if (ck.n === 1 && pain > 0) {
+    ep.checkins.push({
+      id: uid('ck'), n: 2,
+      dueAt: new Date(Date.now() + data.settings.checkin2Minutes * MIN).toISOString(),
+      doneAt: null,
+    });
+  }
+  save();
+}
+
+export function skipCheckin(episodeId, checkinId) {
+  const ep = getEpisode(episodeId);
+  const ck = ep?.checkins.find((c) => c.id === checkinId);
+  if (!ck) return;
+  ck.doneAt = nowISO();
+  ck.skipped = true;
+  save();
+}
+
+export function closeEpisode(episodeId, values, at = nowISO()) {
+  const ep = getEpisode(episodeId);
+  if (!ep) return;
+  const clean = cleanValues(values);
+  if (Object.keys(clean).length) ep.entries.push({ id: uid('en'), at, phase: 'closing', values: clean });
+  ep.endedAt = at;
+  // Los controles pendientes ya no tienen sentido.
+  ep.checkins.forEach((c) => { if (!c.doneAt) { c.doneAt = at; c.skipped = true; } });
+  save();
+}
+
+export function updateEpisodeTimes(episodeId, { startedAt, endedAt }) {
+  const ep = getEpisode(episodeId);
+  if (!ep) return;
+  if (startedAt) ep.startedAt = startedAt;
+  if (endedAt !== undefined) ep.endedAt = endedAt;
+  save();
+}
+
+export function deleteEpisode(id) {
+  data.episodes = data.episodes.filter((e) => e.id !== id);
+  save();
+}
+
+// Episodio pasado completo, en una sola operación.
+export function addPastEpisode({ startedAt, endedAt, phaseValues, meds }) {
+  const ep = {
+    id: uid('ep'), startedAt, endedAt, source: 'past',
+    entries: [], meds: [], checkins: [], notes: '',
+  };
+  for (const [phase, values] of Object.entries(phaseValues)) {
+    const clean = cleanValues(values);
+    if (Object.keys(clean).length) {
+      const at = phase === 'closing' ? endedAt : startedAt;
+      ep.entries.push({ id: uid('en'), at, phase, values: clean });
+    }
+  }
+  for (const m of meds) {
+    if (!m.name?.trim()) continue;
+    ep.meds.push({ id: uid('md'), at: m.at || startedAt, name: m.name.trim(), dose: (m.dose || '').trim(), step: 'extra' });
+    rememberMedication(m.name, m.dose);
+  }
+  data.episodes.push(ep);
+  save();
+  return ep;
+}
+
+// Une el episodio `fromId` dentro de `intoId` (para «es el mismo episodio»).
+export function mergeEpisodes(intoId, fromId) {
+  const into = getEpisode(intoId);
+  const from = getEpisode(fromId);
+  if (!into || !from || into === from) return;
+  into.startedAt = [into.startedAt, from.startedAt].sort()[0];
+  const ends = [into.endedAt, from.endedAt];
+  into.endedAt = ends.includes(null) ? null : ends.sort().at(-1);
+  into.entries.push(...from.entries);
+  into.meds.push(...from.meds);
+  into.checkins.push(...from.checkins);
+  into.entries.sort((a, b) => a.at.localeCompare(b.at));
+  into.meds.sort((a, b) => a.at.localeCompare(b.at));
+  data.episodes = data.episodes.filter((e) => e.id !== fromId);
+  save();
+}
+
+// ---------- diario de factores ----------
+export function getDailyLog(date) { return data.dailyLogs.find((d) => d.date === date); }
+export function saveDailyLog(date, values) {
+  const clean = cleanValues(values);
+  const existing = getDailyLog(date);
+  if (existing) { existing.values = clean; existing.updatedAt = nowISO(); }
+  else data.dailyLogs.push({ id: uid('dl'), date, values: clean, updatedAt: nowISO() });
+  save();
+}
+
+// ---------- copia de seguridad (JSON) ----------
+export function exportJSON() {
+  return JSON.stringify({ app: 'MigBuddy', exportedAt: nowISO(), ...data }, null, 2);
+}
+export function importJSON(text) {
+  const parsed = JSON.parse(text);
+  if (!parsed || !Array.isArray(parsed.episodes) || !Array.isArray(parsed.metrics)) {
+    throw new Error('El archivo no es una copia de MigBuddy.');
+  }
+  delete parsed.app;
+  delete parsed.exportedAt;
+  data = migrate(parsed);
+  save();
+}
+
+// ---------- helpers ----------
+function cleanValues(values = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(values)) {
+    if (v === '' || v === null || v === undefined) continue;
+    out[k] = v;
+  }
+  return out;
+}

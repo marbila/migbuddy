@@ -1,0 +1,39 @@
+# MigBuddy
+
+App web instalable (PWA) para registrar migrañas desde el iPhone. Uso personal.
+
+**Privacidad:** los datos se guardan solo en el dispositivo (almacenamiento del navegador). Este repositorio contiene únicamente el código; nunca datos de salud.
+
+## Funciones (fase 1)
+
+- Métricas configurables: nombre, tipo (escala 1-10, sí/no, número, texto, hora), fases donde se preguntan, activar u ocultar, ordenar.
+- Episodio en curso: inicio con un toque, síntomas, medicación y cierre.
+- Controles tras la medicación: control 1 a las 2 h de la primera toma y control 2 a las 3 h del control 1 (configurable). En cada control: dolor 0-10 y si tomas otra medicación.
+- Aviso para cerrar un episodio que lleva mucho tiempo abierto.
+- Registro de episodios pasados.
+- Pregunta «¿es uno nuevo?» si el episodio anterior es de hace menos de 3 días, con opción de continuar o unir.
+- Diario de factores (sueño, estrés, agua, cafeína…).
+- Copia de seguridad en JSON (exportar e importar).
+
+## Probar en el PC
+
+```
+node tools/serve.js
+```
+
+Abre http://localhost:8080 en el navegador.
+
+## Estructura
+
+| Ruta | Qué es |
+|---|---|
+| `index.html` | Página única de la app |
+| `css/styles.css` | Estilos (tema oscuro) |
+| `js/store.js` | Modelo de datos y guardado local (JSON versionado, fácil de migrar) |
+| `js/ui.js` | Utilidades de interfaz |
+| `js/app.js` | Pantallas y navegación |
+| `sw.js` | Service worker (funcionamiento sin conexión) |
+| `manifest.webmanifest`, `icons/` | Instalación en la pantalla de inicio |
+| `tools/` | Servidor local y generador de iconos (solo para desarrollo) |
+
+Al cambiar archivos de la app, sube `CACHE_VERSION` en `sw.js` para que el iPhone descargue la versión nueva.

@@ -1,0 +1,610 @@
+// MigBuddy · pantallas y navegación.
+import * as S from './store.js';
+import {
+  esc, fmtDateTime, fmtDate, fmtTime, fmtDuration, fmtAgo, toLocalInput, fromLocalInput, todayKey,
+  metricField, painField, bindMetricInputs, readMetricValues, formatValue,
+  toast, modal, confirmModal, saveFile, icsReminder,
+} from './ui.js';
+
+const app = document.getElementById('app');
+bindMetricInputs(app);
+
+// ---------- navegación ----------
+function parseRoute() {
+  const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?');
+  return { parts: path.split('/').filter(Boolean), q: Object.fromEntries(new URLSearchParams(query)) };
+}
+export const go = (hash) => { location.hash = hash; };
+
+function render() {
+  const { parts, q } = parseRoute();
+  const [a, b, c, d] = parts;
+  document.querySelectorAll('[data-nav]').forEach((el) => el.classList.toggle('active', el.dataset.nav === a));
+  let view;
+  if (!a) view = homeView();
+  else if (a === 'episodio' && b && !c) view = episodeView(b);
+  else if (a === 'episodio' && c === 'fase') view = phaseView(b, d);
+  else if (a === 'episodio' && c === 'medicacion') view = medView(b, q);
+  else if (a === 'episodio' && c === 'control') view = checkinView(b, d);
+  else if (a === 'episodio' && c === 'cerrar') view = closeView(b);
+  else if (a === 'pasado') view = pastView();
+  else if (a === 'diario') view = dailyView(q.fecha);
+  else if (a === 'historial') view = historyView();
+  else if (a === 'ajustes') view = settingsView();
+  else if (a === 'metrica') view = metricView(b);
+  else view = notFound();
+  app.innerHTML = view.html;
+  view.mount?.(app);
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', render);
+
+// Si no se tocó el campo de hora (sigue siendo «ahora»), usa la hora exacta.
+function pickedTime(input) {
+  if (!input.value || input.value === input.defaultValue) return S.nowISO();
+  return fromLocalInput(input.value);
+}
+
+const notFound = () => ({ html: `<p class="empty">Pantalla no encontrada.</p><a class="btn" href="#/">Volver al inicio</a>` });
+const missing = () => ({ html: `<p class="empty">Ese episodio ya no existe.</p><a class="btn" href="#/">Volver al inicio</a>` });
+
+// ---------- inicio ----------
+function homeView() {
+  const ep = S.openEpisode();
+  return ep ? activeHome(ep) : idleHome();
+}
+
+function idleHome() {
+  const last = S.episodes().slice(0, 3);
+  const today = S.getDailyLog(todayKey());
+  return {
+    html: `
+      <h1>¿Cómo estás?</h1>
+      <button class="btn primary big" data-do="start">Empieza un episodio</button>
+      <div class="btn-row">
+        <a class="btn" href="#/pasado">Registrar uno pasado</a>
+        <a class="btn" href="#/diario">Diario de hoy ${today ? '✓' : ''}</a>
+      </div>
+      <h2>Últimos episodios</h2>
+      ${last.length ? last.map(episodeListItem).join('') : '<p class="empty">Aún no hay episodios.</p>'}
+    `,
+    mount(root) {
+      root.querySelector('[data-do=start]').addEventListener('click', startFlow);
+    },
+  };
+}
+
+async function startFlow() {
+  if (S.openEpisode()) return go('#/');
+  const recent = S.recentEpisode();
+  if (recent) {
+    const choice = await modal({
+      title: '¿Es un episodio nuevo?',
+      html: `<p>Tu último episodio terminó <strong>${esc(fmtAgo(recent.endedAt))}</strong> (${esc(fmtDateTime(recent.endedAt))}).</p>
+             <p class="muted">Si el dolor ha vuelto, puede ser el mismo episodio.</p>`,
+      buttons: [
+        { label: 'Es uno nuevo', value: 'new', cls: 'primary' },
+        { label: 'Es el mismo: continuar', value: 'same' },
+        { label: 'Cancelar', value: null, cls: 'ghost' },
+      ],
+    });
+    if (!choice) return;
+    if (choice === 'same') {
+      S.reopenEpisode(recent.id);
+      toast('Episodio reabierto');
+      return go(`#/episodio/${recent.id}/fase/inicio`);
+    }
+  }
+  const ep = S.startEpisode();
+  toast(`Episodio iniciado a las ${fmtTime(ep.startedAt)}`);
+  go(`#/episodio/${ep.id}/fase/inicio`);
+}
+
+function activeHome(ep) {
+  const settings = S.getSettings();
+  const ck = S.pendingCheckin(ep);
+  const due = ck && new Date(ck.dueAt) <= new Date();
+  const openHours = (Date.now() - new Date(ep.startedAt).getTime()) / 3600000;
+  const lastMed = ep.meds.at(-1);
+  return {
+    html: `
+      ${due ? `<div class="banner due"><strong>Toca el control ${ck.n}.</strong> ¿Cómo te encuentras?
+          <a class="btn primary" style="margin:10px 0 0" href="#/episodio/${ep.id}/control/${ck.id}">Responder ahora</a></div>` : ''}
+      ${!due && openHours >= settings.closeReminderHours ? `<div class="banner">Este episodio lleva abierto ${esc(fmtDuration(Date.now() - new Date(ep.startedAt)))}. ¿Ya ha terminado?
+          <a class="btn" style="margin:10px 0 0" href="#/episodio/${ep.id}/cerrar">Cerrar episodio</a></div>` : ''}
+      <div class="card highlight">
+        <h3>Episodio en curso</h3>
+        <div class="timer" data-since="${esc(ep.startedAt)}">${esc(fmtDuration(Date.now() - new Date(ep.startedAt)))}</div>
+        <p class="muted">Empezó ${esc(fmtDateTime(ep.startedAt))}</p>
+        ${lastMed ? `<div class="kv"><span>Última medicación</span><span>${esc(lastMed.name)} ${esc(lastMed.dose)} · ${esc(fmtTime(lastMed.at))}</span></div>` : ''}
+        ${ck && !due ? `<div class="kv"><span>Control ${ck.n}</span><span>${esc(fmtTime(ck.dueAt))} · en <span data-until="${esc(ck.dueAt)}">${esc(fmtDuration(new Date(ck.dueAt) - Date.now()))}</span></span></div>
+          <button class="btn ghost" data-do="ics" style="margin-top:8px">Añadir aviso al Calendario</button>` : ''}
+        ${!ep.meds.length ? `<p class="small muted" style="margin-top:8px">Cuando tomes la medicación, regístrala: ${esc(fmtDuration(settings.checkin1Minutes * 60000))} después te preguntaré cómo estás.</p>` : ''}
+      </div>
+      <a class="btn primary big" href="#/episodio/${ep.id}/medicacion">Tomé medicación</a>
+      <div class="btn-row">
+        <a class="btn" href="#/episodio/${ep.id}/fase/during">Síntomas ahora</a>
+        <a class="btn" href="#/episodio/${ep.id}/fase/early">Señales tempranas</a>
+      </div>
+      <div class="btn-row" style="margin-top:10px">
+        <a class="btn" href="#/episodio/${ep.id}">Ver detalle</a>
+        <a class="btn" href="#/episodio/${ep.id}/cerrar">Cerrar episodio</a>
+      </div>
+    `,
+    mount(root) {
+      root.querySelector('[data-do=ics]')?.addEventListener('click', () => {
+        saveFile(`control-${ck.n}.ics`, icsReminder({
+          title: `MigBuddy: control ${ck.n}`,
+          description: 'Abre MigBuddy y responde: ¿cómo te encuentras?',
+          atISO: ck.dueAt,
+        }), 'text/calendar');
+      });
+    },
+  };
+}
+
+function episodeListItem(ep) {
+  const intensities = ep.entries.map((e) => e.values.m_intensidad).filter((v) => typeof v === 'number');
+  const max = intensities.length ? Math.max(...intensities) : null;
+  const dur = ep.endedAt ? fmtDuration(new Date(ep.endedAt) - new Date(ep.startedAt)) : 'en curso';
+  return `<a class="list-item" href="#/episodio/${ep.id}">
+    <div><div>${esc(fmtDate(ep.startedAt))}</div>
+      <div class="meta">${esc(fmtTime(ep.startedAt))} · ${esc(dur)}${ep.meds.length ? ` · ${ep.meds.length} medicación${ep.meds.length > 1 ? 'es' : ''}` : ''}${ep.source === 'past' ? ' · registrado después' : ''}</div></div>
+    ${max ? `<span class="tag accent">${max}/10</span>` : !ep.endedAt ? '<span class="tag accent">abierto</span>' : ''}
+  </a>`;
+}
+
+// ---------- registrar fase (síntomas) ----------
+function phaseView(epId, phase) {
+  const ep = S.getEpisode(epId);
+  if (!ep) return missing();
+  const isStart = phase === 'inicio';
+  const phases = isStart ? ['early', 'during'] : [phase];
+  if (!phases.every((p) => S.PHASES[p])) return notFound();
+  const shown = new Set(); // una métrica en varias fases solo se pregunta una vez
+  const sections = phases.map((p) => {
+    const ms = S.activeMetrics(p).filter((m) => !shown.has(m.id) && shown.add(m.id));
+    return `<section data-phase="${p}">
+      ${isStart ? `<h2>${esc(S.PHASES[p])}</h2>` : ''}
+      ${ms.length ? ms.map((m) => metricField(m)).join('') : '<p class="muted">No hay métricas activas en esta fase. Puedes añadirlas en Ajustes.</p>'}
+    </section>`;
+  }).join('');
+  return {
+    html: `
+      <h1>${isStart ? '¿Qué notas?' : esc(S.PHASES[phase])}</h1>
+      <p class="muted small">Rellena solo lo que quieras. Todo es opcional.</p>
+      ${isStart ? `<a class="btn" href="#/episodio/${epId}/medicacion">Saltar: ir a la medicación</a>` : ''}
+      <form>${sections}
+        <button class="btn primary" type="submit">${isStart ? 'Guardar y registrar medicación' : 'Guardar'}</button>
+        ${isStart ? '<a class="btn ghost" href="#/">Ahora no</a>' : '<a class="btn ghost" href="#/">Cancelar</a>'}
+      </form>`,
+    mount(root) {
+      root.querySelector('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        root.querySelectorAll('section[data-phase]').forEach((sec) => {
+          S.addEntry(epId, sec.dataset.phase, readMetricValues(sec));
+        });
+        toast('Guardado');
+        go(isStart ? `#/episodio/${epId}/medicacion` : '#/');
+      });
+    },
+  };
+}
+
+// ---------- medicación ----------
+function medView(epId, q) {
+  const ep = S.getEpisode(epId);
+  if (!ep) return missing();
+  const catalog = S.getData().medications;
+  const step = q.paso || (ep.meds.length ? 'extra' : 'initial');
+  const stepText = { initial: 'Primera medicación', checkin1: 'Medicación tras el control 1', checkin2: 'Medicación tras el control 2', extra: 'Otra medicación' }[step] || 'Medicación';
+  return {
+    html: `
+      <h1>${esc(stepText)}</h1>
+      ${catalog.length ? `<div class="label" style="font-weight:600;margin-bottom:8px">Habituales</div>
+        <div class="chips">${catalog.map((m) => `<button type="button" class="chip" data-name="${esc(m.name)}" data-dose="${esc(m.dose)}">${esc(m.name)}${m.dose ? ` · ${esc(m.dose)}` : ''}</button>`).join('')}</div>` : ''}
+      <form>
+        <div class="field"><label for="mname">Medicamento</label>
+          <input id="mname" type="text" list="medlist" autocomplete="off" required placeholder="Nombre">
+          <datalist id="medlist">${catalog.map((m) => `<option value="${esc(m.name)}">`).join('')}</datalist></div>
+        <div class="field"><label for="mdose">Dosis</label>
+          <input id="mdose" type="text" autocomplete="off" placeholder="Ej.: 50 mg, 1 comprimido"></div>
+        <div class="field"><label for="mat">Hora de la toma</label>
+          <input id="mat" type="datetime-local" value="${toLocalInput()}"></div>
+        <button class="btn primary" type="submit">Guardar medicación</button>
+        <a class="btn ghost" href="#/">Cancelar</a>
+      </form>`,
+    mount(root) {
+      const name = root.querySelector('#mname');
+      const dose = root.querySelector('#mdose');
+      root.querySelectorAll('.chip').forEach((chip) => chip.addEventListener('click', () => {
+        root.querySelectorAll('.chip').forEach((c) => c.classList.remove('on'));
+        chip.classList.add('on');
+        name.value = chip.dataset.name;
+        dose.value = chip.dataset.dose;
+      }));
+      root.querySelector('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const at = pickedTime(root.querySelector('#mat'));
+        S.addMed(epId, { name: name.value, dose: dose.value, at, step });
+        const ck = S.pendingCheckin(S.getEpisode(epId));
+        toast(ck ? `Guardado. Control ${ck.n} a las ${fmtTime(ck.dueAt)}` : 'Medicación guardada');
+        go('#/');
+      });
+    },
+  };
+}
+
+// ---------- controles (2 h y 3 h) ----------
+function checkinView(epId, ckId) {
+  const ep = S.getEpisode(epId);
+  const ck = ep?.checkins.find((c) => c.id === ckId);
+  if (!ck) return missing();
+  if (ck.doneAt) return { html: `<p class="empty">Este control ya está respondido.</p><a class="btn" href="#/">Volver</a>` };
+  const lastMed = ep.meds.at(-1);
+  return {
+    html: `
+      <h1>Control ${ck.n}</h1>
+      ${lastMed ? `<p class="muted">Última medicación: ${esc(lastMed.name)} ${esc(lastMed.dose)}, ${esc(fmtAgo(lastMed.at))}.</p>` : ''}
+      <form>
+        <div class="field"><div class="label">¿Cuánto dolor tienes ahora?</div>${painField('pain')}</div>
+        <div class="field" data-metric="tookMed" data-type="boolean"><div class="label">¿Vas a tomar otra medicación?</div>
+          <input type="hidden" name="tookMed" value="">
+          <div class="choice"><button type="button" data-act="pick" data-v="true">Sí</button><button type="button" data-act="pick" data-v="false">No</button></div></div>
+        <button class="btn primary" type="submit">Guardar</button>
+        <button class="btn ghost" type="button" data-do="skip">Saltar este control</button>
+      </form>`,
+    mount(root) {
+      root.querySelector('form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const v = readMetricValues(root);
+        if (v.pain === undefined) return toast('Marca cuánto dolor tienes (0 si no hay)');
+        S.completeCheckin(epId, ckId, { pain: v.pain, tookMed: v.tookMed });
+        if (v.tookMed) return go(`#/episodio/${epId}/medicacion?paso=checkin${ck.n}`);
+        if (v.pain === 0) {
+          const close = await confirmModal('Sin dolor', '<p>¿Cerramos el episodio?</p>', 'Cerrar episodio');
+          return go(close ? `#/episodio/${epId}/cerrar` : '#/');
+        }
+        const next = S.pendingCheckin(S.getEpisode(epId));
+        toast(next ? `Guardado. Control ${next.n} a las ${fmtTime(next.dueAt)}` : 'Control guardado');
+        go('#/');
+      });
+      root.querySelector('[data-do=skip]').addEventListener('click', () => {
+        S.skipCheckin(epId, ckId);
+        go('#/');
+      });
+    },
+  };
+}
+
+// ---------- cierre ----------
+function closeView(epId) {
+  const ep = S.getEpisode(epId);
+  if (!ep) return missing();
+  const ms = S.activeMetrics('closing');
+  return {
+    html: `
+      <h1>Cerrar episodio</h1>
+      <p class="muted">Empezó ${esc(fmtDateTime(ep.startedAt))}.</p>
+      <form>
+        <div class="field"><label for="end">¿Cuándo terminó?</label>
+          <input id="end" type="datetime-local" value="${toLocalInput()}"></div>
+        ${ms.map((m) => metricField(m)).join('')}
+        <button class="btn primary" type="submit">Cerrar episodio</button>
+        <a class="btn ghost" href="#/">Cancelar</a>
+      </form>`,
+    mount(root) {
+      root.querySelector('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const end = pickedTime(root.querySelector('#end'));
+        if (end < ep.startedAt) return toast('El final no puede ser anterior al inicio');
+        S.closeEpisode(epId, readMetricValues(root), end);
+        toast('Episodio cerrado. Cuídate.');
+        go('#/');
+      });
+    },
+  };
+}
+
+// ---------- detalle de un episodio ----------
+function episodeView(epId) {
+  const ep = S.getEpisode(epId);
+  if (!ep) return missing();
+  const items = [
+    ...ep.entries.map((e) => ({ at: e.at, html: `<strong>${esc(S.PHASES[e.phase] || e.phase)}</strong><br>${
+      Object.entries(e.values).map(([k, v]) => { const m = S.getMetric(k); return `${esc(m?.name || 'Métrica borrada')}: ${formatValue(m, v)}`; }).join(' · ')}` })),
+    ...ep.meds.map((m) => ({ at: m.at, html: `<strong>💊 ${esc(m.name)}</strong> ${esc(m.dose)} <button class="icon-btn" data-delmed="${m.id}" aria-label="Borrar medicación" style="float:right">✕</button>` })),
+    ...ep.checkins.filter((c) => c.doneAt).map((c) => ({ at: c.doneAt, html: `<strong>Control ${c.n}</strong> ${c.skipped ? '<span class="muted">(sin responder)</span>' : `· dolor ${c.pain}/10 · ${c.tookMed ? 'tomó otra medicación' : 'sin más medicación'}`}` })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  return {
+    html: `
+      <h1>${esc(fmtDate(ep.startedAt))}</h1>
+      <div class="card">
+        <div class="field"><label for="st">Inicio</label><input id="st" type="datetime-local" value="${toLocalInput(ep.startedAt)}"></div>
+        <div class="field"><label for="en">Fin</label><input id="en" type="datetime-local" value="${ep.endedAt ? toLocalInput(ep.endedAt) : ''}">
+          ${ep.endedAt ? '' : '<div class="hint">Episodio abierto.</div>'}</div>
+        <button class="btn" data-do="times">Guardar horas</button>
+      </div>
+      <h2>Registro</h2>
+      <div class="card">${items.length ? `<ul class="timeline">${items.map((i) => `<li><div class="when">${esc(fmtDateTime(i.at))}</div>${i.html}</li>`).join('')}</ul>` : '<p class="muted">Sin datos.</p>'}</div>
+      ${ep.endedAt ? '' : `<a class="btn" href="#/episodio/${ep.id}/fase/during">Añadir síntomas</a>`}
+      <a class="btn" href="#/episodio/${ep.id}/medicacion">Añadir medicación</a>
+      <button class="btn danger" data-do="delete">Borrar episodio</button>`,
+    mount(root) {
+      root.querySelector('[data-do=times]').addEventListener('click', () => {
+        const st = fromLocalInput(root.querySelector('#st').value);
+        const en = fromLocalInput(root.querySelector('#en').value);
+        if (!st) return toast('Falta el inicio');
+        if (en && en < st) return toast('El final no puede ser anterior al inicio');
+        S.updateEpisodeTimes(epId, { startedAt: st, endedAt: en });
+        toast('Horas guardadas');
+        render();
+      });
+      root.querySelectorAll('[data-delmed]').forEach((b) => b.addEventListener('click', async () => {
+        if (await confirmModal('Borrar medicación', '<p>¿Seguro?</p>', 'Borrar', 'danger')) { S.deleteMed(epId, b.dataset.delmed); render(); }
+      }));
+      root.querySelector('[data-do=delete]').addEventListener('click', async () => {
+        if (await confirmModal('Borrar episodio', '<p>Se borrará este episodio y todo su registro. No se puede deshacer.</p>', 'Borrar', 'danger')) {
+          S.deleteEpisode(epId);
+          toast('Episodio borrado');
+          go('#/historial');
+        }
+      });
+    },
+  };
+}
+
+// ---------- episodio pasado ----------
+function pastView() {
+  const section = (p, open) => {
+    const ms = S.activeMetrics(p);
+    return `<details class="section" data-phase="${p}" ${open ? 'open' : ''}><summary>${esc(S.PHASES[p])}</summary>
+      <div class="body">${ms.length ? ms.map((m) => metricField(m)).join('') : '<p class="muted">Sin métricas activas.</p>'}</div></details>`;
+  };
+  const medRow = () => `<div class="med-row">
+      <input type="text" list="medlist" placeholder="Medicamento" data-k="name">
+      <input type="text" placeholder="Dosis" data-k="dose">
+      <input type="datetime-local" data-k="at" aria-label="Hora de la toma"></div>`;
+  const catalog = S.getData().medications;
+  return {
+    html: `
+      <h1>Episodio pasado</h1>
+      <form>
+        <div class="field"><label for="ps">Empezó</label><input id="ps" type="datetime-local" required></div>
+        <div class="field"><label for="pe">Terminó</label><input id="pe" type="datetime-local" required></div>
+        ${section('early')}${section('during', true)}${section('closing')}
+        <details class="section" open><summary>Medicación</summary><div class="body">
+          <datalist id="medlist">${catalog.map((m) => `<option value="${esc(m.name)}">`).join('')}</datalist>
+          <div data-meds>${medRow()}</div>
+          <button type="button" class="btn ghost" data-do="addmed">+ Otra medicación</button>
+          <p class="hint muted small">Si no pones hora, se usa la de inicio.</p>
+        </div></details>
+        <button class="btn primary" type="submit">Guardar episodio</button>
+        <a class="btn ghost" href="#/">Cancelar</a>
+      </form>`,
+    mount(root) {
+      root.querySelector('[data-do=addmed]').addEventListener('click', () => {
+        root.querySelector('[data-meds]').insertAdjacentHTML('beforeend', medRow());
+      });
+      root.querySelector('form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const startedAt = fromLocalInput(root.querySelector('#ps').value);
+        const endedAt = fromLocalInput(root.querySelector('#pe').value);
+        if (!startedAt || !endedAt) return toast('Indica inicio y fin');
+        if (endedAt < startedAt) return toast('El final no puede ser anterior al inicio');
+        const phaseValues = {};
+        root.querySelectorAll('details[data-phase]').forEach((sec) => { phaseValues[sec.dataset.phase] = readMetricValues(sec); });
+        const meds = [...root.querySelectorAll('.med-row')].map((row) => ({
+          name: row.querySelector('[data-k=name]').value,
+          dose: row.querySelector('[data-k=dose]').value,
+          at: fromLocalInput(row.querySelector('[data-k=at]').value),
+        }));
+        const near = S.recentEpisode(startedAt) || S.recentEpisode(endedAt);
+        const ep = S.addPastEpisode({ startedAt, endedAt, phaseValues, meds });
+        if (near) {
+          const same = await modal({
+            title: '¿Es el mismo episodio?',
+            html: `<p>Hay otro episodio cerca: <strong>${esc(fmtDateTime(near.startedAt))}</strong>${near.endedAt ? ` – ${esc(fmtDateTime(near.endedAt))}` : ''}.</p>`,
+            buttons: [{ label: 'Es otro distinto', value: false, cls: 'primary' }, { label: 'Es el mismo: unirlos', value: true }],
+          });
+          if (same) { S.mergeEpisodes(near.id, ep.id); toast('Episodios unidos'); return go(`#/episodio/${near.id}`); }
+        }
+        toast('Episodio guardado');
+        go(`#/episodio/${ep.id}`);
+      });
+    },
+  };
+}
+
+// ---------- diario de factores ----------
+function dailyView(fecha) {
+  const date = fecha || todayKey();
+  const log = S.getDailyLog(date);
+  const ms = S.activeMetrics('daily');
+  return {
+    html: `
+      <h1>Diario</h1>
+      <form>
+        <div class="field"><label for="dd">Día</label><input id="dd" type="date" value="${esc(date)}" max="${todayKey()}"></div>
+        ${ms.length ? ms.map((m) => metricField(m, log?.values[m.id])).join('') : '<p class="muted">No hay métricas diarias activas.</p>'}
+        <button class="btn primary" type="submit">Guardar</button>
+        <a class="btn ghost" href="#/">Cancelar</a>
+      </form>`,
+    mount(root) {
+      root.querySelector('#dd').addEventListener('change', (e) => go(`#/diario?fecha=${e.target.value}`));
+      root.querySelector('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        S.saveDailyLog(date, readMetricValues(root));
+        toast('Diario guardado');
+        go('#/');
+      });
+    },
+  };
+}
+
+// ---------- historial (básico; gráficos en la fase 3) ----------
+function historyView() {
+  const eps = S.episodes();
+  const logs = S.getData().dailyLogs.length;
+  return {
+    html: `
+      <h1>Historial</h1>
+      <p class="muted">${eps.length} episodio${eps.length === 1 ? '' : 's'} · ${logs} día${logs === 1 ? '' : 's'} en el diario</p>
+      <a class="btn" href="#/pasado">Registrar episodio pasado</a>
+      ${eps.length ? eps.map(episodeListItem).join('') : '<p class="empty">Aún no hay episodios.</p>'}`,
+  };
+}
+
+// ---------- ajustes ----------
+function settingsView() {
+  const d = S.getData();
+  const st = d.settings;
+  const metricItem = (m, i) => `<div class="list-item">
+      <div><div>${esc(m.name)} ${m.active ? '' : '<span class="tag">oculta</span>'}</div>
+        <div class="meta">${esc(S.METRIC_TYPES[m.type])} · ${m.phases.map((p) => esc(S.PHASES[p])).join(', ')}</div></div>
+      <div class="actions">
+        <button class="icon-btn" data-up="${m.id}" aria-label="Subir" ${i === 0 ? 'disabled' : ''}>↑</button>
+        <button class="icon-btn" data-down="${m.id}" aria-label="Bajar" ${i === d.metrics.length - 1 ? 'disabled' : ''}>↓</button>
+        <a class="icon-btn" href="#/metrica/${m.id}" aria-label="Editar" style="display:grid;place-items:center;text-decoration:none">✎</a>
+      </div></div>`;
+  return {
+    html: `
+      <h1>Ajustes</h1>
+      <h2>Métricas</h2>
+      ${d.metrics.map(metricItem).join('')}
+      <a class="btn primary" href="#/metrica/nueva">+ Añadir métrica</a>
+
+      <h2>Medicación habitual</h2>
+      ${d.medications.length ? d.medications.map((m) => `<div class="list-item"><div>${esc(m.name)} <span class="meta">${esc(m.dose)}</span></div>
+        <div class="actions"><button class="icon-btn" data-delmed="${m.id}" aria-label="Quitar">✕</button></div></div>`).join('') : '<p class="muted small">Se añade sola cuando registras una medicación nueva.</p>'}
+      <form data-form="med" class="med-row">
+        <input type="text" name="name" placeholder="Medicamento" required>
+        <input type="text" name="dose" placeholder="Dosis habitual">
+        <button class="btn" type="submit" style="grid-column:1/-1;margin:0">Añadir</button>
+      </form>
+
+      <h2>Controles tras la medicación</h2>
+      <form data-form="settings" class="card">
+        <div class="field"><label for="c1">Control 1: horas después de la primera medicación</label>
+          <input id="c1" type="number" inputmode="decimal" step="0.25" min="0.25" value="${st.checkin1Minutes / 60}"></div>
+        <div class="field"><label for="c2">Control 2: horas después del control 1</label>
+          <input id="c2" type="number" inputmode="decimal" step="0.25" min="0.25" value="${st.checkin2Minutes / 60}"></div>
+        <div class="field"><label for="nw">Preguntar «¿es uno nuevo?» si el anterior fue hace menos de (días)</label>
+          <input id="nw" type="number" inputmode="numeric" step="1" min="0" value="${st.newEpisodeWindowDays}"></div>
+        <div class="field"><label for="cr">Avisar para cerrar un episodio abierto tras (horas)</label>
+          <input id="cr" type="number" inputmode="numeric" step="1" min="1" value="${st.closeReminderHours}"></div>
+        <button class="btn" type="submit">Guardar</button>
+      </form>
+
+      <h2>Copia de seguridad</h2>
+      <div class="card">
+        <p class="small">Tus datos solo están en este dispositivo, dentro de la app. Si borras la app o los datos de Safari, se pierden. Haz una copia de vez en cuando y guárdala en Archivos o iCloud Drive.</p>
+        <p class="small muted" data-persist></p>
+        <button class="btn" data-do="export">Exportar copia (JSON)</button>
+        <label class="btn ghost" style="margin:0">Importar copia (JSON)<input type="file" accept="application/json,.json" hidden data-do="import"></label>
+      </div>`,
+    mount(root) {
+      root.querySelectorAll('[data-up]').forEach((b) => b.addEventListener('click', () => { S.moveMetric(b.dataset.up, -1); render(); }));
+      root.querySelectorAll('[data-down]').forEach((b) => b.addEventListener('click', () => { S.moveMetric(b.dataset.down, 1); render(); }));
+      root.querySelectorAll('[data-delmed]').forEach((b) => b.addEventListener('click', () => { S.deleteMedication(b.dataset.delmed); render(); }));
+      root.querySelector('[data-form=med]').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const f = e.target;
+        S.saveMedication({ name: f.name.value.trim(), dose: f.dose.value.trim() });
+        render();
+      });
+      root.querySelector('[data-form=settings]').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const num = (id) => parseFloat(root.querySelector(id).value);
+        const c1 = num('#c1'), c2 = num('#c2'), nw = num('#nw'), cr = num('#cr');
+        if ([c1, c2, nw, cr].some((n) => Number.isNaN(n) || n < 0) || c1 <= 0 || c2 <= 0 || cr <= 0) return toast('Revisa los valores');
+        S.updateSettings({ checkin1Minutes: Math.round(c1 * 60), checkin2Minutes: Math.round(c2 * 60), newEpisodeWindowDays: nw, closeReminderHours: cr });
+        toast('Ajustes guardados');
+      });
+      root.querySelector('[data-do=export]').addEventListener('click', () => {
+        saveFile(`migbuddy-copia-${todayKey()}.json`, S.exportJSON(), 'application/json');
+      });
+      root.querySelector('[data-do=import]').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const ok = await confirmModal('Importar copia', '<p>Se <strong>reemplazarán</strong> todos los datos actuales por los de la copia. ¿Seguir?</p>', 'Reemplazar', 'danger');
+        if (!ok) { e.target.value = ''; return; }
+        try { S.importJSON(await file.text()); toast('Copia importada'); render(); }
+        catch (err) { toast(err.message || 'No se pudo importar'); }
+      });
+      S.requestPersistence().then((ok) => {
+        root.querySelector('[data-persist]').textContent = ok
+          ? 'Almacenamiento protegido: el sistema no lo borrará por falta de espacio.'
+          : 'El sistema no ha confirmado la protección del almacenamiento. Instala la app en la pantalla de inicio y haz copias.';
+      });
+    },
+  };
+}
+
+function metricView(id) {
+  const isNew = id === 'nueva';
+  const m = isNew ? { name: '', type: 'scale', phases: ['during'], unit: '', active: true } : S.getMetric(id);
+  if (!m) return notFound();
+  return {
+    html: `
+      <h1>${isNew ? 'Nueva métrica' : 'Editar métrica'}</h1>
+      <form>
+        <div class="field"><label for="mn">Nombre</label><input id="mn" type="text" required value="${esc(m.name)}" placeholder="Ej.: Mareo"></div>
+        <div class="field"><label for="mt">Tipo</label>
+          <select id="mt">${Object.entries(S.METRIC_TYPES).map(([k, v]) => `<option value="${k}" ${k === m.type ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+          ${isNew ? '' : '<div class="hint">Si cambias el tipo, los valores antiguos se conservan pero pueden verse raros.</div>'}</div>
+        <div class="field" data-unit ${m.type === 'number' ? '' : 'hidden'}><label for="mu">Unidad</label><input id="mu" type="text" value="${esc(m.unit)}" placeholder="Ej.: h, vasos, mg"></div>
+        <div class="field checks"><div class="label">¿Dónde se pregunta?</div>
+          ${Object.entries(S.PHASES).map(([k, v]) => `<label><input type="checkbox" name="ph" value="${k}" ${m.phases.includes(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('')}</div>
+        <div class="field checks"><label><input type="checkbox" id="ma" ${m.active ? 'checked' : ''}> Activa (si la desactivas, no se pregunta pero se guarda su historial)</label></div>
+        <button class="btn primary" type="submit">Guardar</button>
+        ${isNew ? '' : '<button class="btn danger" type="button" data-do="delete">Borrar métrica</button>'}
+        <a class="btn ghost" href="#/ajustes">Cancelar</a>
+      </form>`,
+    mount(root) {
+      root.querySelector('#mt').addEventListener('change', (e) => { root.querySelector('[data-unit]').hidden = e.target.value !== 'number'; });
+      root.querySelector('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const phases = [...root.querySelectorAll('[name=ph]:checked')].map((c) => c.value);
+        if (!phases.length) return toast('Elige al menos una fase');
+        const type = root.querySelector('#mt').value;
+        S.saveMetric({
+          ...m,
+          id: isNew ? undefined : m.id,
+          name: root.querySelector('#mn').value.trim(),
+          type, phases,
+          unit: type === 'number' ? root.querySelector('#mu').value.trim() : '',
+          active: root.querySelector('#ma').checked,
+        });
+        toast('Métrica guardada');
+        go('#/ajustes');
+      });
+      root.querySelector('[data-do=delete]')?.addEventListener('click', async () => {
+        const ok = await confirmModal('Borrar métrica', '<p>Dejará de preguntarse. Los valores ya registrados se conservan en el historial. Si solo quieres ocultarla, desmárcala como activa.</p>', 'Borrar', 'danger');
+        if (ok) { S.deleteMetric(m.id); toast('Métrica borrada'); go('#/ajustes'); }
+      });
+    },
+  };
+}
+
+// ---------- refresco de contadores ----------
+function tick() {
+  const now = Date.now();
+  app.querySelectorAll('[data-since]').forEach((el) => { el.textContent = fmtDuration(now - new Date(el.dataset.since).getTime()); });
+  let becameDue = false;
+  app.querySelectorAll('[data-until]').forEach((el) => {
+    const ms = new Date(el.dataset.until).getTime() - now;
+    if (ms <= 0) becameDue = true;
+    el.textContent = fmtDuration(ms);
+  });
+  // Si un control vence con la pantalla de inicio abierta, la redibujamos para mostrar el aviso.
+  if (becameDue && !parseRoute().parts.length) render();
+}
+setInterval(tick, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !parseRoute().parts.length) render(); });
+
+// ---------- arranque ----------
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker no registrado', e));
+}
+render();

@@ -1,0 +1,207 @@
+// Utilidades de interfaz: formato, campos de métricas, modales y avisos.
+
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------- fechas ----------
+const dtf = new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const df = new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+const tf = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit' });
+
+export const fmtDateTime = (iso) => (iso ? dtf.format(new Date(iso)) : '');
+export const fmtDate = (iso) => (iso ? df.format(new Date(iso)) : '');
+export const fmtTime = (iso) => (iso ? tf.format(new Date(iso)) : '');
+
+export function fmtDuration(ms) {
+  const neg = ms < 0;
+  ms = Math.abs(ms);
+  const totalMin = Math.floor(ms / 60000);
+  const d = Math.floor(totalMin / 1440);
+  const h = Math.floor((totalMin % 1440) / 60);
+  const m = totalMin % 60;
+  const s = d ? `${d} d ${h} h` : h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`;
+  return neg ? `-${s}` : s;
+}
+
+export function fmtAgo(iso) {
+  const ms = Date.now() - new Date(iso).getTime();
+  return `hace ${fmtDuration(ms)}`;
+}
+
+// Valor para <input type="datetime-local"> en hora local.
+export function toLocalInput(iso) {
+  const d = iso ? new Date(iso) : new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+export function fromLocalInput(value) {
+  return value ? new Date(value).toISOString() : null;
+}
+export function todayKey(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+export function nowHHMM() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+// ---------- campos de métricas ----------
+export function metricField(metric, value) {
+  const v = value ?? '';
+  const id = esc(metric.id);
+  const head = `<div class="field" data-metric="${id}" data-type="${metric.type}">
+    <div class="label">${esc(metric.name)}${metric.unit ? ` <span class="muted small">(${esc(metric.unit)})</span>` : ''}</div>
+    <input type="hidden" name="${id}" value="${esc(v)}">`;
+  let body = '';
+  switch (metric.type) {
+    case 'scale':
+      body = `<div class="scale">${Array.from({ length: 10 }, (_, i) => i + 1)
+        .map((n) => `<button type="button" data-act="pick" data-v="${n}" class="${String(v) === String(n) ? 'on' : ''}">${n}</button>`).join('')}</div>
+        <div class="scale-legend"><span>1 · leve</span><span>10 · lo peor</span></div>`;
+      break;
+    case 'boolean':
+      body = `<div class="choice">
+        <button type="button" data-act="pick" data-v="true" class="${v === true || v === 'true' ? 'on' : ''}">Sí</button>
+        <button type="button" data-act="pick" data-v="false" class="${v === false || v === 'false' ? 'on' : ''}">No</button></div>`;
+      break;
+    case 'number':
+      body = `<div class="stepper">
+        <button type="button" data-act="step" data-d="-1" aria-label="Menos">−</button>
+        <input type="number" inputmode="decimal" step="any" data-bind value="${esc(v)}">
+        <button type="button" data-act="step" data-d="1" aria-label="Más">+</button></div>`;
+      break;
+    case 'time':
+      body = `<div class="time-row"><input type="time" data-bind value="${esc(v)}">
+        <button type="button" class="btn inline" data-act="now">Ahora</button></div>`;
+      break;
+    default:
+      body = `<textarea data-bind rows="3">${esc(v)}</textarea>`;
+  }
+  return `${head}${body}</div>`;
+}
+
+// Escala de dolor 0-10 (0 = sin dolor) para los controles.
+export function painField(name = 'pain') {
+  return `<div class="field" data-metric="${name}" data-type="scale">
+    <input type="hidden" name="${name}" value="">
+    <div class="scale zero">${Array.from({ length: 11 }, (_, i) => i)
+      .map((n) => `<button type="button" data-act="pick" data-v="${n}">${n}</button>`).join('')}</div>
+    <div class="scale-legend"><span>0 · sin dolor</span><span>10 · lo peor</span></div></div>`;
+}
+
+// Activa los botones de los campos (delegación en el contenedor).
+export function bindMetricInputs(root) {
+  root.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act]');
+    const field = btn?.closest('[data-metric]');
+    if (!field) return;
+    const hidden = field.querySelector('input[type=hidden]');
+    const act = btn.dataset.act;
+    if (act === 'pick') {
+      const same = hidden.value === btn.dataset.v;
+      field.querySelectorAll('[data-act=pick]').forEach((b) => b.classList.remove('on'));
+      hidden.value = same ? '' : btn.dataset.v; // tocar otra vez desmarca
+      if (!same) btn.classList.add('on');
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (act === 'step') {
+      const input = field.querySelector('[data-bind]');
+      const n = (parseFloat(input.value) || 0) + Number(btn.dataset.d);
+      input.value = Math.max(0, n);
+      hidden.value = input.value;
+    } else if (act === 'now') {
+      const input = field.querySelector('[data-bind]');
+      input.value = nowHHMM();
+      hidden.value = input.value;
+    }
+  });
+  root.addEventListener('input', (e) => {
+    const input = e.target.closest('[data-bind]');
+    const field = input?.closest('[data-metric]');
+    if (field) field.querySelector('input[type=hidden]').value = input.value;
+  });
+}
+
+export function readMetricValues(root) {
+  const out = {};
+  root.querySelectorAll('[data-metric]').forEach((field) => {
+    const raw = field.querySelector('input[type=hidden]').value;
+    if (raw === '') return;
+    const t = field.dataset.type;
+    out[field.dataset.metric] =
+      t === 'scale' || t === 'number' ? Number(raw) :
+      t === 'boolean' ? raw === 'true' : raw;
+  });
+  return out;
+}
+
+export function formatValue(metric, v) {
+  if (!metric) return esc(String(v));
+  if (metric.type === 'boolean') return v ? 'Sí' : 'No';
+  if (metric.type === 'scale') return `${v}/10`;
+  if (metric.type === 'number') return `${v}${metric.unit ? ' ' + esc(metric.unit) : ''}`;
+  return esc(String(v));
+}
+
+// ---------- aviso breve ----------
+let toastTimer;
+export function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+// ---------- modal ----------
+// buttons: [{ label, value, cls }]. Devuelve una promesa con el value elegido (null si se cierra).
+export function modal({ title, html = '', buttons = [] }) {
+  return new Promise((resolve) => {
+    const root = document.getElementById('modal-root');
+    root.innerHTML = `<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <h2>${esc(title)}</h2>${html}
+      <div class="stack">${buttons.map((b, i) => `<button type="button" class="btn ${b.cls || ''}" data-i="${i}">${esc(b.label)}</button>`).join('')}</div>
+    </div></div>`;
+    const close = (val) => { root.innerHTML = ''; resolve(val); };
+    root.querySelector('.modal-backdrop').addEventListener('click', (e) => {
+      if (e.target.classList.contains('modal-backdrop')) close(null);
+      const b = e.target.closest('[data-i]');
+      if (b) close(buttons[Number(b.dataset.i)].value);
+    });
+  });
+}
+
+export const confirmModal = (title, html, okLabel = 'Sí', cls = 'primary') =>
+  modal({ title, html, buttons: [{ label: okLabel, value: true, cls }, { label: 'Cancelar', value: false, cls: 'ghost' }] });
+
+// ---------- descargar / compartir archivos ----------
+export async function saveFile(filename, text, mime) {
+  const blob = new Blob([text], { type: mime });
+  const file = new File([blob], filename, { type: mime });
+  // En iPhone, la hoja de compartir permite «Guardar en Archivos» o abrir en Calendario.
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: filename }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+// Evento de calendario con alarma, para recordar un control aunque la app esté cerrada.
+export function icsReminder({ title, description, atISO }) {
+  const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const start = new Date(atISO);
+  const end = new Date(start.getTime() + 10 * 60000);
+  return [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//MigBuddy//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:${Date.now()}-${Math.random().toString(36).slice(2)}@migbuddy`,
+    `DTSTAMP:${fmt(new Date())}`, `DTSTART:${fmt(start)}`, `DTEND:${fmt(end)}`,
+    `SUMMARY:${title}`, `DESCRIPTION:${description}`,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${title}`, 'TRIGGER:PT0M', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR',
+  ].join('\r\n');
+}
