@@ -12,6 +12,9 @@ export const PHASES = {
   daily: 'Diario de factores',
 };
 
+// Tipo de episodio: se cuentan por separado los días de migraña y los de dolor de cabeza.
+export const KINDS = { migraine: 'Migraña', headache: 'Dolor de cabeza' };
+
 export const METRIC_TYPES = {
   scale: 'Escala 1-10',
   boolean: 'Sí / No',
@@ -100,7 +103,7 @@ function migrate(data) {
   data.dailyLogs ??= [];
   data.dailyMeds ??= [];
   data.dailyMedLog ??= [];
-  data.episodes.forEach((e) => { e.quickNotes ??= []; });
+  data.episodes.forEach((e) => { e.quickNotes ??= []; e.kind ??= 'migraine'; });
   // Renombra métricas por defecto que el usuario no haya personalizado.
   const renames = {
     m_palabras: ['Me cuesta encontrar las palabras', 'Anomia'],
@@ -245,9 +248,9 @@ export function recentEpisode(refISO = nowISO()) {
   }) || null;
 }
 
-export function startEpisode(at = nowISO()) {
+export function startEpisode(kind = 'migraine', at = nowISO()) {
   const ep = {
-    id: uid('ep'), startedAt: at, endedAt: null, source: 'live',
+    id: uid('ep'), kind, startedAt: at, endedAt: null, source: 'live',
     entries: [], meds: [], checkins: [], quickNotes: [],
   };
   data.episodes.push(ep);
@@ -351,9 +354,9 @@ export function deleteEpisode(id) {
 }
 
 // Episodio pasado completo, en una sola operación.
-export function addPastEpisode({ startedAt, endedAt, phaseValues, meds }) {
+export function addPastEpisode({ kind = 'migraine', startedAt, endedAt, phaseValues, meds }) {
   const ep = {
-    id: uid('ep'), startedAt, endedAt, source: 'past',
+    id: uid('ep'), kind, startedAt, endedAt, source: 'past',
     entries: [], meds: [], checkins: [], quickNotes: [],
   };
   for (const [phase, values] of Object.entries(phaseValues)) {
@@ -378,6 +381,7 @@ export function mergeEpisodes(intoId, fromId) {
   const into = getEpisode(intoId);
   const from = getEpisode(fromId);
   if (!into || !from || into === from) return;
+  if (from.kind === 'migraine') into.kind = 'migraine';
   into.startedAt = [into.startedAt, from.startedAt].sort()[0];
   const ends = [into.endedAt, from.endedAt];
   into.endedAt = ends.includes(null) ? null : ends.sort().at(-1);
@@ -392,6 +396,30 @@ export function mergeEpisodes(intoId, fromId) {
 }
 
 // ---------- notas rápidas del episodio ----------
+export function setEpisodeKind(id, kind) {
+  const ep = getEpisode(id);
+  if (!ep || !KINDS[kind]) return;
+  ep.kind = kind;
+  save();
+}
+
+// Días con dolor: { 'AAAA-MM-DD': 'migraine' | 'headache' }. Si un día hubo migraña, cuenta como migraña.
+// Un episodio cuenta en todos los días que toca, desde el inicio hasta el fin (o ahora si sigue abierto).
+export function painDays() {
+  const out = {};
+  const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  for (const ep of data.episodes) {
+    const end = new Date(ep.endedAt || nowISO());
+    const d = new Date(ep.startedAt);
+    d.setHours(0, 0, 0, 0);
+    for (let i = 0; d <= end && i < 400; i++, d.setDate(d.getDate() + 1)) {
+      const k = key(d);
+      if (out[k] !== 'migraine') out[k] = ep.kind || 'migraine';
+    }
+  }
+  return out;
+}
+
 export function addNote(episodeId, text, at = nowISO()) {
   const ep = getEpisode(episodeId);
   if (!ep || !text?.trim()) return;

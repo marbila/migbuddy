@@ -2,13 +2,25 @@
 import * as S from './store.js';
 import {
   esc, fmtDateTime, fmtDate, fmtTime, fmtDuration, fmtAgo, toLocalInput, fromLocalInput, todayKey, nowHHMM,
-  metricField, painField, bindMetricInputs, readMetricValues, formatValue,
-  toast, modal, confirmModal, saveFile,
+  metricFields, painField, bindMetricInputs, readMetricValues, formatValue,
+  toast, modal, confirmModal, saveFile, icon,
 } from './ui.js';
 import { notifySupport, askPermission, showNotification } from './notify.js';
 
 const app = document.getElementById('app');
 bindMetricInputs(app);
+
+// Selector Migraña / Dolor de cabeza.
+const kindPicker = (kind = 'migraine') => `<div class="seg" role="group" aria-label="Tipo">${Object.entries(S.KINDS)
+  .map(([k, label]) => `<button type="button" data-kind="${k}" class="${k === kind ? 'on' : ''}" aria-pressed="${k === kind}">${esc(label)}</button>`).join('')}</div>`;
+const pickedKind = (root) => root.querySelector('.seg [data-kind].on')?.dataset.kind || 'migraine';
+const kindName = (ep) => S.KINDS[ep.kind] || S.KINDS.migraine;
+app.addEventListener('click', (e) => {
+  const b = e.target.closest('.seg [data-kind]');
+  if (!b) return;
+  b.parentElement.querySelectorAll('[data-kind]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+  b.parentElement.dispatchEvent(new Event('kindchange', { bubbles: true }));
+});
 
 // ---------- navegación ----------
 function parseRoute() {
@@ -56,29 +68,88 @@ function homeView() {
   return ep ? activeHome(ep) : idleHome();
 }
 
+function greeting() {
+  const h = new Date().getHours();
+  return h < 6 ? 'Buenas noches' : h < 13 ? 'Buenos días' : h < 21 ? 'Buenas tardes' : 'Buenas noches';
+}
+
+// Días con dolor de un mes (m: 0-11) a partir de S.painDays().
+function monthStats(days, y, m) {
+  const prefix = `${y}-${String(m + 1).padStart(2, '0')}-`;
+  const ks = Object.keys(days).filter((k) => k.startsWith(prefix));
+  return { pain: ks.length, migraine: ks.filter((k) => days[k] === 'migraine').length };
+}
+
+// Últimas 4 semanas (de lunes a domingo), con los días de dolor marcados.
+function weeksStrip(days) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const start = new Date(today);
+  start.setDate(today.getDate() - ((today.getDay() + 6) % 7) - 21);
+  const cells = [];
+  for (let i = 0; i < 28; i++) {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    const kind = days[todayKey(d)];
+    const cls = [kind === 'migraine' ? 'm' : kind === 'headache' ? 'h' : '', d > today ? 'future' : '', d.getTime() === today.getTime() ? 'today' : ''].join(' ');
+    cells.push(`<span class="${cls}">${d.getDate()}</span>`);
+  }
+  return `<div class="weeks" aria-label="Últimas 4 semanas">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((x) => `<b>${x}</b>`).join('')}${cells.join('')}</div>`;
+}
+
 function idleHome() {
-  const last = S.episodes().slice(0, 3);
+  const all = S.episodes();
+  const last = all.slice(0, 5);
   const today = S.getDailyLog(todayKey());
+  const days = S.painDays();
+  const now = new Date();
+  const from = new Date(now); from.setDate(now.getDate() - 29);
+  const recentKeys = Object.keys(days).filter((k) => k >= todayKey(from) && k <= todayKey(now));
+  const month = { pain: recentKeys.length, migraine: recentKeys.filter((k) => days[k] === 'migraine').length };
+  const lastKey = Object.keys(days).sort().at(-1);
+  let since = null;
+  if (lastKey) {
+    const [y, mo, da] = lastKey.split('-').map(Number);
+    const t = new Date(now); t.setHours(0, 0, 0, 0);
+    since = Math.max(0, Math.round((t - new Date(y, mo - 1, da)) / 86400000));
+  }
   return {
     html: `
-      <h1>¿Cómo estás?</h1>
-      <button class="btn primary big" data-do="start">Empieza un episodio</button>
-      <div class="btn-row">
-        <a class="btn" href="#/pasado">Registrar uno pasado</a>
-        <a class="btn" href="#/diario">Diario de hoy ${today ? '✓' : ''}</a>
+      <div class="hello"><p class="eyebrow">${esc(fmtDate(S.nowISO()))}</p><h1>${greeting()}</h1></div>
+
+      <div class="card stats">
+        <div class="stat-row">
+          <div class="stat"><div class="num">${month.pain}</div><div class="lbl">días con dolor en 30 días</div></div>
+          <div class="stat"><div class="num lilac">${month.migraine}</div><div class="lbl">de ellos, con migraña</div></div>
+          <div class="stat"><div class="num">${since ?? '–'}</div><div class="lbl">días sin dolor</div></div>
+        </div>
+        ${weeksStrip(days)}
+        <div class="legend"><span><i class="m"></i>Migraña</span><span><i class="h"></i>Dolor de cabeza</span></div>
       </div>
+
+      <h3 class="sec">¿Empieza algo?</h3>
+      <div class="start-grid">
+        <button class="tile primary" data-start="migraine">${icon('bolt')}<strong>Migraña</strong><span>Empieza ahora</span></button>
+        <button class="tile" data-start="headache">${icon('cloud')}<strong>Dolor de cabeza</strong><span>Empieza ahora</span></button>
+      </div>
+      <div class="link-list">
+        <a href="#/pasado">${icon('calendar')}<span class="grow">Registrar uno pasado</span>${icon('chevron')}</a>
+        <a href="#/diario">${icon('book')}<span class="grow">Diario de hoy</span>${today ? '<span class="tag done">hecho</span>' : ''}${icon('chevron')}</a>
+      </div>
+
       ${dailyMedsCard()}
-      <h2>Últimos episodios</h2>
-      ${last.length ? last.map(episodeListItem).join('') : '<p class="empty">Aún no hay episodios.</p>'}
+
+      <div class="sec-head"><h3 class="sec">Últimos registros</h3>${all.length > last.length ? '<a href="#/historial">Ver todo</a>' : ''}</div>
+      ${last.length ? last.map(episodeListItem).join('') : '<div class="card empty-card">Aquí verás tus migrañas y dolores de cabeza.</div>'}
     `,
     mount(root) {
-      root.querySelector('[data-do=start]').addEventListener('click', startFlow);
+      root.querySelectorAll('[data-start]').forEach((b) => b.addEventListener('click', () => startFlow(b.dataset.start)));
       mountDailyMeds(root);
     },
   };
 }
 
-async function startFlow() {
+async function startFlow(kind = 'migraine') {
   if (S.openEpisode()) return go('#/');
   const recent = S.recentEpisode();
   if (recent) {
@@ -95,12 +166,13 @@ async function startFlow() {
     if (!choice) return;
     if (choice === 'same') {
       S.reopenEpisode(recent.id);
+      if (kind === 'migraine') S.setEpisodeKind(recent.id, 'migraine');
       toast('Episodio reabierto');
       return go(`#/episodio/${recent.id}/fase/${startPhase()}`);
     }
   }
-  const ep = S.startEpisode();
-  toast(`Episodio iniciado a las ${fmtTime(ep.startedAt)}`);
+  const ep = S.startEpisode(kind);
+  toast(`${S.KINDS[kind]}: empezó a las ${fmtTime(ep.startedAt)}`);
   go(`#/episodio/${ep.id}/fase/${startPhase()}`);
 }
 
@@ -120,7 +192,7 @@ function activeHome(ep) {
       ${!due && openHours >= settings.closeReminderHours ? `<div class="banner">Este episodio lleva abierto ${esc(fmtDuration(Date.now() - new Date(ep.startedAt)))}. ¿Ya ha terminado?
           <a class="btn" style="margin:10px 0 0" href="#/episodio/${ep.id}/cerrar">Cerrar episodio</a></div>` : ''}
       <div class="card highlight">
-        <h3>Episodio en curso</h3>
+        <h3>${esc(kindName(ep))} en curso</h3>
         <div class="timer" data-since="${esc(ep.startedAt)}">${esc(fmtDuration(Date.now() - new Date(ep.startedAt)))}</div>
         <p class="muted">Empezó ${esc(fmtDateTime(ep.startedAt))}</p>
         ${lastMed ? `<div class="kv"><span>Última medicación</span><span>${esc(lastMed.name)} ${esc(lastMed.dose)} · ${esc(fmtTime(lastMed.at))}</span></div>` : ''}
@@ -157,10 +229,12 @@ function episodeListItem(ep) {
   const intensities = ep.entries.map((e) => e.values.m_intensidad).filter((v) => typeof v === 'number');
   const max = intensities.length ? Math.max(...intensities) : null;
   const dur = ep.endedAt ? fmtDuration(new Date(ep.endedAt) - new Date(ep.startedAt)) : 'en curso';
-  return `<a class="list-item" href="#/episodio/${ep.id}">
-    <div><div>${esc(fmtDate(ep.startedAt))}</div>
-      <div class="meta">${esc(fmtTime(ep.startedAt))} · ${esc(dur)}${ep.meds.length ? ` · ${ep.meds.length} medicación${ep.meds.length > 1 ? 'es' : ''}` : ''}${ep.source === 'past' ? ' · registrado después' : ''}</div></div>
+  return `<a class="list-item ep-item" href="#/episodio/${ep.id}">
+    <span class="kind-dot ${ep.kind === 'headache' ? 'h' : 'm'}" aria-hidden="true"></span>
+    <div class="grow"><div>${esc(kindName(ep))}</div>
+      <div class="meta">${esc(fmtDateTime(ep.startedAt))} · ${esc(dur)}${ep.meds.length ? ` · ${ep.meds.length} medicación${ep.meds.length > 1 ? 'es' : ''}` : ''}</div></div>
     ${max ? `<span class="tag value">${max}/10</span>` : !ep.endedAt ? '<span class="tag value">abierto</span>' : ''}
+    ${icon('chevron')}
   </a>`;
 }
 
@@ -178,20 +252,22 @@ function phaseView(epId, phase) {
       .filter((m) => !isQuick || QUICK_METRICS.includes(m.id))
       .filter((m) => !shown.has(m.id) && shown.add(m.id));
     if (isQuick && !ms.length) return '';
-    return `<section data-phase="${p}">
-      ${isStart && !isQuick ? `<h2>${esc(S.PHASES[p])}</h2>` : ''}
-      ${ms.length ? ms.map((m) => metricField(m)).join('') : '<p class="muted">No hay métricas activas en esta fase. Puedes añadirlas en Ajustes.</p>'}
+    return `<section class="card form-card" data-phase="${p}">
+      ${isStart && !isQuick ? `<h3>${esc(S.PHASES[p])}</h3>` : ''}
+      ${ms.length ? metricFields(ms) : '<p class="muted">No hay métricas activas en esta fase. Puedes añadirlas en Ajustes.</p>'}
     </section>`;
   }).join('');
   return {
     html: `
-      <h1>${isStart ? '¿Qué notas?' : esc(S.PHASES[phase])}</h1>
-      <p class="muted small">Rellena solo lo que quieras. Todo es opcional.</p>
-      ${isStart ? `<a class="btn" href="#/episodio/${epId}/medicacion">Saltar: ir a la medicación</a>` : ''}
-      ${isQuick ? `<a class="btn ghost" href="#/episodio/${epId}/fase/inicio">Registrar todos los síntomas</a>` : ''}
+      <div class="page-head"><h1>${isStart ? '¿Qué notas?' : esc(S.PHASES[phase])}</h1>
+        ${isStart ? `<a class="skip" href="#/episodio/${epId}/medicacion">Saltar</a>` : ''}</div>
+      <p class="muted small">Todo es opcional: marca solo lo que quieras.</p>
+      ${isQuick ? `<a class="skip" style="display:inline-block;margin-bottom:12px" href="#/episodio/${epId}/fase/inicio">Ver todos los síntomas</a>` : ''}
       <form>${sections}
-        <button class="btn primary" type="submit">${isStart ? 'Guardar y registrar medicación' : 'Guardar'}</button>
-        ${isStart ? '<a class="btn ghost" href="#/">Ahora no</a>' : '<a class="btn ghost" href="#/">Cancelar</a>'}
+        <div class="actions-bar">
+          <a class="btn ghost" href="#/">${isStart ? 'Ahora no' : 'Cancelar'}</a>
+          <button class="btn primary" type="submit">${isStart ? 'Guardar y seguir' : 'Guardar'}</button>
+        </div>
       </form>`,
     mount(root) {
       root.querySelector('form').addEventListener('submit', (e) => {
@@ -324,7 +400,7 @@ function dailyMedsCard() {
   if (!meds.length) return '';
   const date = todayKey();
   const now = nowHHMM();
-  return `<h2>Medicación de hoy</h2>
+  return `<h3 class="sec">Medicación de hoy</h3>
     ${meds.map((m) => {
       const taken = S.dailyMedTaken(date, m.id);
       const late = !taken && m.time && m.time <= now;
@@ -352,17 +428,23 @@ function closeView(epId) {
       <h1>Cerrar episodio</h1>
       <p class="muted">Empezó ${esc(fmtDateTime(ep.startedAt))}.</p>
       <form>
-        <div class="field"><label for="end">¿Cuándo terminó?</label>
-          <input id="end" type="datetime-local" value="${toLocalInput()}"></div>
-        ${ms.map((m) => metricField(m)).join('')}
-        <button class="btn primary" type="submit">Cerrar episodio</button>
-        <a class="btn ghost" href="#/">Cancelar</a>
+        <div class="card form-card">
+          <div class="field"><div class="label">¿Qué ha sido?</div>${kindPicker(ep.kind)}</div>
+          <div class="field"><label for="end">¿Cuándo terminó?</label>
+            <input id="end" type="datetime-local" value="${toLocalInput()}"></div>
+        </div>
+        ${ms.length ? `<div class="card form-card">${metricFields(ms)}</div>` : ''}
+        <div class="actions-bar">
+          <a class="btn ghost" href="#/">Cancelar</a>
+          <button class="btn primary" type="submit">Cerrar episodio</button>
+        </div>
       </form>`,
     mount(root) {
       root.querySelector('form').addEventListener('submit', (e) => {
         e.preventDefault();
         const end = pickedTime(root.querySelector('#end'));
         if (end < ep.startedAt) return toast('El final no puede ser anterior al inicio');
+        S.setEpisodeKind(epId, pickedKind(root));
         S.closeEpisode(epId, readMetricValues(root), end);
         toast('Episodio cerrado. Cuídate.');
         go('#/');
@@ -384,8 +466,10 @@ function episodeView(epId) {
   ].sort((a, b) => a.at.localeCompare(b.at));
   return {
     html: `
-      <h1>${esc(fmtDate(ep.startedAt))}</h1>
-      <div class="card">
+      <p class="eyebrow">${esc(fmtDate(ep.startedAt))}</p>
+      <h1>${esc(kindName(ep))}</h1>
+      <div class="card form-card">
+        <div class="field"><div class="label">Tipo</div>${kindPicker(ep.kind)}</div>
         <div class="field"><label for="st">Inicio</label><input id="st" type="datetime-local" value="${toLocalInput(ep.startedAt)}"></div>
         <div class="field"><label for="en">Fin</label><input id="en" type="datetime-local" value="${ep.endedAt ? toLocalInput(ep.endedAt) : ''}">
           ${ep.endedAt ? '' : '<div class="hint">Episodio abierto.</div>'}</div>
@@ -398,6 +482,11 @@ function episodeView(epId) {
       <a class="btn" href="#/episodio/${ep.id}/nota">Añadir nota</a>
       <button class="btn danger" data-do="delete">Borrar episodio</button>`,
     mount(root) {
+      root.querySelector('.seg').addEventListener('kindchange', () => {
+        S.setEpisodeKind(epId, pickedKind(root));
+        toast(`Guardado como ${S.KINDS[pickedKind(root)].toLowerCase()}`);
+        render();
+      });
       root.querySelector('[data-do=times]').addEventListener('click', () => {
         const st = fromLocalInput(root.querySelector('#st').value);
         const en = fromLocalInput(root.querySelector('#en').value);
@@ -429,7 +518,7 @@ function pastView() {
   const section = (p, open) => {
     const ms = S.activeMetrics(p);
     return `<details class="section" data-phase="${p}" ${open ? 'open' : ''}><summary>${esc(S.PHASES[p])}</summary>
-      <div class="body">${ms.length ? ms.map((m) => metricField(m)).join('') : '<p class="muted">Sin métricas activas.</p>'}</div></details>`;
+      <div class="body">${ms.length ? metricFields(ms) : '<p class="muted">Sin métricas activas.</p>'}</div></details>`;
   };
   const medRow = () => `<div class="med-row">
       <input type="text" list="medlist" placeholder="Medicamento" data-k="name">
@@ -438,10 +527,13 @@ function pastView() {
   const catalog = S.getData().medications;
   return {
     html: `
-      <h1>Episodio pasado</h1>
+      <h1>Registrar uno pasado</h1>
       <form>
-        <div class="field"><label for="ps">Empezó</label><input id="ps" type="datetime-local" required></div>
-        <div class="field"><label for="pe">Terminó</label><input id="pe" type="datetime-local" required></div>
+        <div class="card form-card">
+          <div class="field"><div class="label">¿Qué fue?</div>${kindPicker()}</div>
+          <div class="field"><label for="ps">Empezó</label><input id="ps" type="datetime-local" required></div>
+          <div class="field"><label for="pe">Terminó</label><input id="pe" type="datetime-local" required></div>
+        </div>
         ${section('early', true)}${section('during', true)}${section('closing')}
         <details class="section" open><summary>Medicación</summary><div class="body">
           <datalist id="medlist">${catalog.map((m) => `<option value="${esc(m.name)}">`).join('')}</datalist>
@@ -470,7 +562,7 @@ function pastView() {
           at: fromLocalInput(row.querySelector('[data-k=at]').value),
         }));
         const near = S.recentEpisode(startedAt) || S.recentEpisode(endedAt);
-        const ep = S.addPastEpisode({ startedAt, endedAt, phaseValues, meds });
+        const ep = S.addPastEpisode({ kind: pickedKind(root), startedAt, endedAt, phaseValues, meds });
         if (near) {
           const same = await modal({
             title: '¿Es el mismo episodio?',
@@ -495,10 +587,14 @@ function dailyView(fecha) {
     html: `
       <h1>Diario</h1>
       <form>
-        <div class="field"><label for="dd">Día</label><input id="dd" type="date" value="${esc(date)}" max="${todayKey()}"></div>
-        ${ms.length ? ms.map((m) => metricField(m, log?.values[m.id])).join('') : '<p class="muted">No hay métricas diarias activas.</p>'}
-        <button class="btn primary" type="submit">Guardar</button>
-        <a class="btn ghost" href="#/">Cancelar</a>
+        <div class="card form-card">
+          <div class="field"><label for="dd">Día</label><input id="dd" type="date" value="${esc(date)}" max="${todayKey()}"></div>
+          ${ms.length ? metricFields(ms, log?.values) : '<p class="muted">No hay métricas diarias activas.</p>'}
+        </div>
+        <div class="actions-bar">
+          <a class="btn ghost" href="#/">Cancelar</a>
+          <button class="btn primary" type="submit">Guardar</button>
+        </div>
       </form>`,
     mount(root) {
       root.querySelector('#dd').addEventListener('change', (e) => go(`#/diario?fecha=${e.target.value}`));
@@ -516,12 +612,25 @@ function dailyView(fecha) {
 function historyView() {
   const eps = S.episodes();
   const logs = S.getData().dailyLogs.length;
+  const days = S.painDays();
+  const now = new Date();
+  const mf = new Intl.DateTimeFormat('es-ES', { month: 'long', year: 'numeric' });
+  const rows = Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const st = monthStats(days, d.getFullYear(), d.getMonth());
+    return `<tr><td>${esc(mf.format(d))}</td><td>${st.pain}</td><td>${st.migraine}</td></tr>`;
+  }).join('');
   return {
     html: `
       <h1>Historial</h1>
-      <p class="muted">${eps.length} episodio${eps.length === 1 ? '' : 's'} · ${logs} día${logs === 1 ? '' : 's'} en el diario</p>
-      <a class="btn" href="#/pasado">Registrar episodio pasado</a>
-      ${eps.length ? eps.map(episodeListItem).join('') : '<p class="empty">Aún no hay episodios.</p>'}`,
+      <div class="card">
+        <h3>Días con dolor por mes</h3>
+        <table class="months"><thead><tr><th></th><th>Con dolor</th><th>Migraña</th></tr></thead><tbody>${rows}</tbody></table>
+        <p class="small muted" style="margin:10px 0 0">«Con dolor» cuenta los días con migraña o dolor de cabeza. Un episodio cuenta en cada día que toca.</p>
+      </div>
+      <div class="sec-head"><h3 class="sec">Registros</h3><a href="#/pasado">+ Uno pasado</a></div>
+      <p class="muted small">${eps.length} registro${eps.length === 1 ? '' : 's'} · ${logs} día${logs === 1 ? '' : 's'} en el diario</p>
+      ${eps.length ? eps.map(episodeListItem).join('') : '<div class="card empty-card">Aún no hay registros.</div>'}`,
   };
 }
 

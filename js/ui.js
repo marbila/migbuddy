@@ -83,6 +83,34 @@ export function metricField(metric, value) {
   return `${head}${body}</div>`;
 }
 
+// Varias métricas seguidas. Las de Sí/No se juntan en un solo bloque de chips
+// («marca lo que notes»): tocar = Sí; sin marcar = no se apunta nada.
+export function metricFields(metrics, values = {}) {
+  const bools = metrics.filter((m) => m.type === 'boolean');
+  let chipsDone = false;
+  return metrics.map((m) => {
+    if (m.type !== 'boolean') return metricField(m, values[m.id]);
+    if (chipsDone) return '';
+    chipsDone = true;
+    return `<div class="field"><div class="label">Marca lo que notes</div><div class="chips">${bools.map((b) => {
+      const v = values[b.id];
+      const on = v === true || v === 'true';
+      return `<span data-metric="${esc(b.id)}" data-type="boolean"><input type="hidden" name="${esc(b.id)}" value="${v === undefined || v === null ? '' : esc(String(v))}">` +
+        `<button type="button" class="chip ${on ? 'on' : ''}" data-act="toggle" aria-pressed="${on}">${esc(b.name)}</button></span>`;
+    }).join('')}</div></div>`;
+  }).join('');
+}
+
+// Icono de línea sencillo (SVG en línea, sin dependencias).
+const ICONS = {
+  chevron: '<path d="M9 6l6 6-6 6"/>',
+  calendar: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+  book: '<path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h10"/>',
+  bolt: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
+  cloud: '<path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6 11a3.5 3.5 0 0 0 1 7z"/>',
+};
+export const icon = (name) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
+
 // Lista de opciones (una o varias) con campo «Otro» opcional para escribir.
 // Valor guardado: texto (una) o lista de textos (varias). Lo escrito en «Otro» se guarda tal cual.
 function optionsField(metric, value) {
@@ -128,7 +156,12 @@ export function bindMetricInputs(root) {
     if (!field) return;
     const hidden = field.querySelector('input[type=hidden]');
     const act = btn.dataset.act;
-    if (act === 'opt' || act === 'other') {
+    if (act === 'toggle') {
+      const on = !btn.classList.contains('on');
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on);
+      hidden.value = on ? 'true' : '';
+    } else if (act === 'opt' || act === 'other') {
       const multi = field.dataset.type === 'multi';
       const otherBtn = field.querySelector('[data-act=other]');
       const otherInput = field.querySelector('[data-other]');
