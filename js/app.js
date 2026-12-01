@@ -71,6 +71,7 @@ function render() {
   if (!a) view = homeView();
   else if (a === 'episodio' && b && !c) view = episodeView(b);
   else if (a === 'episodio' && c === 'fase') view = phaseView(b, d);
+  else if (a === 'episodio' && c === 'registro') view = wizardView(b, Number(d) || 1);
   else if (a === 'episodio' && c === 'medicacion') view = medView(b, q);
   else if (a === 'episodio' && c === 'control') view = checkinView(b, d);
   else if (a === 'episodio' && c === 'cerrar') view = closeView(b);
@@ -227,16 +228,125 @@ async function startFlow(kind = 'unknown') {
       S.reopenEpisode(recent.id);
       if (kind === 'migraine' || recent.kind === 'unknown') S.setEpisodeKind(recent.id, kind);
       toast(t('Episodio reabierto'));
-      return go(`#/episodio/${recent.id}/fase/${startPhase()}`);
+      return go(startWizard(recent.id));
     }
   }
   const ep = S.startEpisode(kind);
   toast(t('{kind}: empezó a las {time}', { kind: kindText(kind), time: fmtTime(ep.startedAt) }));
-  go(`#/episodio/${ep.id}/fase/${startPhase()}`);
+  go(startWizard(ep.id));
 }
 
-const startPhase = () => (S.getSettings().startMode === 'quick' ? 'rapido' : 'inicio');
 const QUICK_METRICS = ['m_lugar', 'm_intensidad'];
+
+// ---------- registro paso a paso ----------
+// Una pregunta por pantalla. Cada paso muestra unas métricas concretas (ids) o «el resto» de una fase,
+// así las métricas que crees en Ajustes también aparecen. Los pasos sin métricas activas se saltan.
+const STEPS = [
+  { key: 'intensidad', q: '¿Cuánto te duele?', ids: ['m_intensidad'] },
+  { key: 'lugar', q: '¿Dónde estabas cuando empezó?', ids: ['m_lugar'] },
+  { key: 'sintomas', q: '¿Qué síntomas tienes?', rest: 'during' },
+  { key: 'desencadenantes', q: '¿Qué crees que lo ha provocado?', ids: ['m_desencadenantes'] },
+  { key: 'previo', q: '¿Lo notaste venir?', rest: 'early', first: 'm_prodromo' },
+  { key: 'regla', q: '¿Tienes la regla?', ids: ['m_regla_ep'] },
+  { key: 'alivio', q: '¿Qué has probado para aliviarlo?', ids: ['m_alivio'] },
+  { key: 'actividades', q: '¿Cómo ha afectado a lo que hacías?', ids: ['m_afectacion'] },
+  { key: 'zona', q: '¿Dónde te duele?', ids: ['m_zona'] },
+  { key: 'nota', q: '¿Quieres añadir una nota?', note: true },
+];
+const QUICK_STEPS = ['intensidad', 'lugar'];
+
+function wizardSteps() {
+  const quick = S.getSettings().startMode === 'quick';
+  const claimed = new Set(STEPS.flatMap((s) => s.ids || []));
+  const used = new Set();
+  const out = [];
+  for (const step of STEPS) {
+    if (quick && !QUICK_STEPS.includes(step.key)) continue;
+    if (step.note) { out.push({ ...step, metrics: [] }); continue; }
+    let ms = step.ids
+      ? step.ids.map((id) => S.getMetric(id)).filter((m) => m?.active)
+      : S.activeMetrics(step.rest).filter((m) => !claimed.has(m.id) && !used.has(m.id));
+    if (step.first) ms = [...ms.filter((m) => m.id === step.first), ...ms.filter((m) => m.id !== step.first)];
+    ms.forEach((m) => used.add(m.id));
+    if (ms.length) out.push({ ...step, metrics: ms, phase: step.rest });
+  }
+  return out;
+}
+const startWizard = (epId) => `#/episodio/${epId}/registro/1`;
+
+function wizardView(epId, n) {
+  const ep = S.getEpisode(epId);
+  if (!ep) return missing();
+  const steps = wizardSteps();
+  const step = steps[n - 1];
+  if (!step) return notFound();
+  const total = steps.length;
+  const values = S.episodeValues(ep);
+  const single = step.metrics.length === 1;
+  const body = step.note
+    ? `<div class="field"><textarea id="wn" rows="7" placeholder="${esc(t('Escribe lo que quieras recordar'))}"></textarea>
+        <div class="chips" style="margin-top:10px">
+          <button type="button" class="chip" data-ins="time">${t('Hora actual')}</button>
+          <button type="button" class="chip" data-ins="${esc(t('Tomé: '))}">${t('Tomé…')}</button>
+          <button type="button" class="chip" data-ins="${esc(t('El dolor subió a '))}">${t('El dolor subió a…')}</button>
+          <button type="button" class="chip" data-ins="${esc(t('El dolor bajó a '))}">${t('El dolor bajó a…')}</button>
+        </div></div>`
+    : metricFields(step.metrics, values);
+  const isLast = n === total;
+  return {
+    html: `
+      <div class="wiz-head">
+        <div class="wiz-bar"><span style="width:${Math.round((n / total) * 100)}%"></span></div>
+        <span class="wiz-count">${n}/${total}</span>
+      </div>
+      <h1 class="wiz-q">${t(step.q)}</h1>
+      ${step.metrics.some((m) => m.type === 'multi') && single ? `<p class="muted small">${t('Puedes marcar varias.')}</p>` : ''}
+      <form class="wiz-body ${single ? 'wiz-single' : ''}">${body}</form>
+      <div class="actions-bar wiz-nav">
+        <button class="btn ghost" type="button" data-do="back" aria-label="${esc(t('Atrás'))}">←</button>
+        <button class="btn primary" type="button" data-do="next"></button>
+      </div>`,
+    mount(root) {
+      const form = root.querySelector('form');
+      const next = root.querySelector('[data-do=next]');
+      const note = root.querySelector('#wn');
+      const filled = () => (note ? note.value.trim() !== '' : Object.keys(readMetricValues(form)).length > 0);
+      const paint = () => { next.textContent = isLast ? t('Terminar') : filled() ? t('Siguiente') : t('Saltar'); };
+      paint();
+      form.addEventListener('click', () => setTimeout(paint));
+      form.addEventListener('input', paint);
+      root.querySelectorAll('[data-ins]').forEach((b) => b.addEventListener('click', () => {
+        const ins = b.dataset.ins === 'time' ? `[${nowHHMM()}] ` : b.dataset.ins;
+        const pre = note.value && !/\s$/.test(note.value) ? '\n' : '';
+        note.value += pre + ins;
+        note.focus();
+        paint();
+      }));
+      const saveStep = () => {
+        if (note) { if (note.value.trim()) S.addNote(epId, note.value); return; }
+        const v = readMetricValues(form);
+        const byPhase = {};
+        for (const m of step.metrics) {
+          const p = step.phase || m.phases[0];
+          (byPhase[p] ??= { values: {}, ids: [] }).ids.push(m.id);
+          if (v[m.id] !== undefined) byPhase[p].values[m.id] = v[m.id];
+        }
+        for (const [p, { values: vals, ids }] of Object.entries(byPhase)) S.saveStepValues(epId, p, vals, ids);
+      };
+      root.querySelector('[data-do=back]').addEventListener('click', () => {
+        saveStep();
+        go(n > 1 ? `#/episodio/${epId}/registro/${n - 1}` : '#/');
+      });
+      next.addEventListener('click', () => {
+        saveStep();
+        if (!isLast) return go(`#/episodio/${epId}/registro/${n + 1}`);
+        const cur = S.getEpisode(epId);
+        toast(t('Guardado'));
+        go(!cur.endedAt && !cur.meds.length ? `#/episodio/${epId}/medicacion` : '#/');
+      });
+    },
+  };
+}
 
 function activeHome(ep) {
   const settings = S.getSettings();
@@ -261,13 +371,10 @@ function activeHome(ep) {
       </div>
       <a class="btn primary big" href="#/episodio/${ep.id}/medicacion">${t('Tomé medicación')}</a>
       <div class="btn-row">
-        <a class="btn" href="#/episodio/${ep.id}/fase/during">${t('Síntomas ahora')}</a>
-        <a class="btn" href="#/episodio/${ep.id}/fase/early">${t('Señales tempranas')}</a>
-      </div>
-      <div class="btn-row" style="margin-top:10px">
+        <a class="btn" href="${startWizard(ep.id)}">${t('Completar registro')}</a>
         <a class="btn" href="#/episodio/${ep.id}/nota">${t('Añadir nota')}</a>
-        <a class="btn" href="#/episodio/${ep.id}">${t('Ver detalle')}</a>
       </div>
+      <a class="btn" style="margin-top:10px" href="#/episodio/${ep.id}">${t('Ver detalle')}</a>
       <a class="btn" style="margin-top:10px" href="#/episodio/${ep.id}/cerrar">${t('Cerrar episodio')}</a>
       ${dailyMedsCard()}
     `,
@@ -489,7 +596,8 @@ function mountDailyMeds(root) {
 function closeView(epId) {
   const ep = S.getEpisode(epId);
   if (!ep) return missing();
-  const ms = S.activeMetrics('closing');
+  const answered = S.episodeValues(ep);
+  const ms = S.activeMetrics('closing').filter((m) => answered[m.id] === undefined); // lo ya respondido no se repite
   return {
     html: `
       <h1>${t('Cerrar episodio')}</h1>
@@ -867,12 +975,12 @@ function metricView(id) {
     html: `
       <h1>${t(isNew ? 'Nueva métrica' : 'Editar métrica')}</h1>
       <form>
-        <div class="field"><label for="mn">${t('Nombre')}</label><input id="mn" type="text" required value="${esc(m.name)}" placeholder="${esc(t('Ej.: Mareo'))}"></div>
+        <div class="field"><label for="mn">${t('Nombre')}</label><input id="mn" type="text" required value="${esc(t(m.name))}" placeholder="${esc(t('Ej.: Mareo'))}"></div>
         <div class="field"><label for="mt">${t('Tipo')}</label>
           <select id="mt">${Object.entries(S.METRIC_TYPES).map(([k, v]) => `<option value="${k}" ${k === m.type ? 'selected' : ''}>${esc(t(v))}</option>`).join('')}</select>
           ${isNew ? '' : `<div class="hint">${t('Si cambias el tipo, los valores antiguos se conservan pero pueden verse raros.')}</div>`}</div>
         <div class="field" data-options ${isList(m.type) ? '' : 'hidden'}><label for="mo">${t('Opciones (una por línea)')}</label>
-          <textarea id="mo" rows="6" placeholder="${esc(t('Casa'))}&#10;${esc(t('Trabajo'))}">${esc((m.options || []).join('\n'))}</textarea>
+          <textarea id="mo" rows="6" placeholder="${esc(t('Casa'))}&#10;${esc(t('Trabajo'))}">${esc((m.options || []).map((o) => t(o)).join('\n'))}</textarea>
           <div class="checks" style="margin-top:8px"><label><input type="checkbox" id="mother" ${m.allowOther || isNew ? 'checked' : ''}> ${t('Añadir «Otro…» al final para escribir')}</label></div></div>
         <div class="field" data-unit ${m.type === 'number' ? '' : 'hidden'}><label for="mu">${t('Unidad')}</label><input id="mu" type="text" value="${esc(m.unit)}" placeholder="${esc(t('Ej.: h, vasos, mg'))}"></div>
         <div class="field checks"><div class="label">${t('¿Dónde se pregunta?')}</div>
@@ -892,12 +1000,15 @@ function metricView(id) {
         const phases = [...root.querySelectorAll('[name=ph]:checked')].map((c) => c.value);
         if (!phases.length) return toast(t('Elige al menos una fase'));
         const type = root.querySelector('#mt').value;
-        const options = [...new Set(root.querySelector('#mo').value.split('\n').map((o) => o.trim()).filter(Boolean))];
+        // Lo que se ve traducido se guarda con su valor original (así no cambian los datos al cambiar de idioma).
+        const original = (line) => (m.options || []).find((o) => t(o) === line) ?? line;
+        const options = [...new Set(root.querySelector('#mo').value.split('\n').map((o) => original(o.trim())).filter(Boolean))];
+        const typedName = root.querySelector('#mn').value.trim();
         if (isList(type) && options.length < 2) return toast(t('Escribe al menos dos opciones'));
         S.saveMetric({
           ...m,
           id: isNew ? undefined : m.id,
-          name: root.querySelector('#mn').value.trim(),
+          name: !isNew && typedName === t(m.name) ? m.name : typedName,
           type, phases,
           options: isList(type) ? options : undefined,
           allowOther: isList(type) ? root.querySelector('#mother').checked : undefined,

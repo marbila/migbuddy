@@ -314,3 +314,37 @@ table.months td { padding: 9px 0; border-top: 1px solid var(--border); text-alig
 table.months td:first-child { text-align: left; }
 table.months td:first-child::first-letter { text-transform: uppercase; }
 table.months td:nth-child(3) { color: var(--lilac); font-weight: 700; }
+
+/* ---------- registro paso a paso ---------- */
+.wiz-head { display: flex; align-items: center; gap: 12px; margin: 6px 0 18px; }
+.wiz-bar { flex: 1; height: 4px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.wiz-bar span { display: block; height: 100%; background: var(--lilac); border-radius: 4px; transition: width .2s; }
+.wiz-count { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wiz-q { font-size: 24px; margin: 0 0 6px; }
+.wiz-body { margin-top: 16px; min-height: 40vh; }
+.wiz-single .field > .label { display: none; }
+.wiz-nav { grid-template-columns: 64px 1fr; }
+.wiz-nav [data-do=back] { font-size: 22px; padding: 0; }
+
+/* intensidad: un tono de lila que se intensifica con el número */
+.intensity { display: flex; flex-direction: column; gap: 4px; }
+.intensity button {
+  display: flex; align-items: center; gap: 14px; min-height: 46px; padding: 0 12px 0 0;
+  border: 1px solid transparent; border-radius: 12px; background: transparent; color: var(--text);
+  font: inherit; text-align: left; touch-action: manipulation; overflow: hidden;
+}
+.intensity .n {
+  width: 52px; align-self: stretch; display: grid; place-items: center; flex-shrink: 0;
+  font-weight: 800; font-size: 17px; border-radius: 11px;
+  background: color-mix(in srgb, var(--lilac) calc(var(--lvl) * 70%), var(--surface-2));
+  color: var(--text);
+}
+.intensity .txt b { font-weight: 600; color: var(--muted); }
+.intensity .desc { display: none; font-size: 14px; color: var(--lilac-ink); }
+.intensity button.on { background: var(--lilac); border-color: var(--lilac); }
+.intensity button.on .n { background: rgba(0, 0, 0, .14); color: var(--lilac-ink); }
+.intensity button.on .txt b { color: var(--lilac-ink); }
+.intensity button.on .txt { display: flex; flex-direction: column; padding: 6px 0; }
+.intensity button.on .desc { display: block; }
+.intensity .txt b.sub { visibility: hidden; }
+.intensity button.on .txt b.sub { visibility: visible; }

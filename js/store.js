@@ -52,6 +52,20 @@ const MIN = 60 * 1000;
 const LUGARES = ['Casa', 'Trabajo', 'Transporte', 'Calle', 'Restaurante o bar', 'Casa de otra persona'];
 const ZONAS = ['Frente', 'Sien izquierda', 'Sien derecha', 'Detrás del ojo izquierdo', 'Detrás del ojo derecho',
   'Lado izquierdo', 'Lado derecho', 'Nuca', 'Cuello', 'Toda la cabeza'];
+const MAS_SINTOMAS = ['Dolor pulsátil', 'Empeora al moverme', 'Dolor de cuello', 'Congestión nasal', 'Ojos llorosos',
+  'Escalofríos', 'Cuero cabelludo sensible', 'Dificultad para concentrarme', 'Irritabilidad'];
+const DESENCADENANTES = ['No lo sé', 'Estrés', 'Ansiedad', 'Falta de sueño', 'Dormir de más', 'Sueño interrumpido',
+  'Saltarme una comida', 'Poca agua', 'Alcohol', 'Mucha cafeína', 'Poca cafeína', 'Cambio de tiempo', 'Tormenta',
+  'Humedad alta', 'Calor', 'Luz intensa o pantallas', 'Ruido', 'Olores fuertes', 'Esfuerzo físico', 'Viaje',
+  'Regla', 'Dolor de cuello', 'Mala postura'];
+const PRODROMO = ['No lo noté venir', 'Debilidad', 'Cansancio o dolores', 'Rigidez muscular', 'Irritabilidad',
+  'Cambios de humor', 'Antojos de comida', 'Dificultad para concentrarme', 'Orinar más', 'Dolor de cabeza leve'];
+const REGLA = ['No', 'No, pero me va a venir pronto', 'Sí'];
+const ALIVIO = ['Nada me alivió', 'Descansar a oscuras', 'Dormir', 'Frío o hielo', 'Calor', 'Ducha caliente', 'Ducha fría',
+  'Beber agua', 'Comer', 'Cafeína', 'Masaje', 'Respiración o meditación', 'Quedarme en casa'];
+const AFECTACION = ['No me afectó', 'Falté al trabajo', 'Rendí menos en el trabajo', 'Falté a clase', 'Cancelé planes',
+  'Rendí menos en casa', 'Menos tiempo con la familia', 'No pude dormirme', 'Me despertó', 'Sin pantallas',
+  'Me costó pensar'];
 
 function defaultMetrics() {
   const m = (id, name, type, phases, extra = {}) => ({ id, name, type, phases, active: true, unit: '', ...extra });
@@ -72,6 +86,12 @@ function defaultMetrics() {
     m('m_vision', 'Visión borrosa', 'boolean', ['early', 'during']),
     m('m_hormigueo', 'Hormigueo o entumecimiento', 'boolean', ['early', 'during']),
     m('m_cansancio', 'Cansancio', 'scale', ['early', 'closing']),
+    m('m_mas_sintomas', 'Otros síntomas', 'multi', ['during'], { options: [...MAS_SINTOMAS], allowOther: true }),
+    m('m_desencadenantes', 'Posibles desencadenantes', 'multi', ['early'], { options: [...DESENCADENANTES], allowOther: true }),
+    m('m_prodromo', 'Señales previas', 'multi', ['early'], { options: [...PRODROMO], allowOther: true }),
+    m('m_regla_ep', 'Regla', 'choice', ['during'], { options: [...REGLA] }),
+    m('m_alivio', 'Qué he probado para aliviarlo', 'multi', ['closing'], { options: [...ALIVIO], allowOther: true }),
+    m('m_afectacion', 'Cómo ha afectado a mis actividades', 'multi', ['closing'], { options: [...AFECTACION], allowOther: true }),
     m('m_niebla', 'Niebla mental', 'scale', ['during', 'closing']),
     m('m_eficacia', 'Eficacia de la medicación', 'scale', ['closing']),
     m('m_notas', 'Notas', 'text', ['closing']),
@@ -153,6 +173,12 @@ function migrate(data) {
     ['m_vision', after('m_mareo')],
     ['m_hormigueo', after('m_vision')],
     ['m_cansancio', after('m_hormigueo')],
+    ['m_mas_sintomas', after('m_cansancio')],
+    ['m_desencadenantes', after('m_mas_sintomas')],
+    ['m_prodromo', after('m_desencadenantes')],
+    ['m_regla_ep', after('m_prodromo')],
+    ['m_alivio', after('m_regla_ep')],
+    ['m_afectacion', after('m_alivio')],
   ];
   for (const [id, position] of additions) {
     if (data.seededMetrics.includes(id)) continue;
@@ -289,6 +315,31 @@ export function addEntry(episodeId, phase, values, at = nowISO()) {
   if (!ep || !Object.keys(clean).length) return;
   ep.entries.push({ id: uid('en'), at, phase, values: clean });
   save();
+}
+
+// Registro paso a paso: una sola entrada por fase que se va completando.
+// Los ids de la pantalla se reemplazan (si los dejas vacíos, se borran).
+export function saveStepValues(episodeId, phase, values, metricIds) {
+  const ep = getEpisode(episodeId);
+  if (!ep) return;
+  const clean = cleanValues(values);
+  let entry = ep.entries.find((e) => e.wizard && e.phase === phase);
+  if (!entry) {
+    if (!Object.keys(clean).length) return;
+    entry = { id: uid('en'), at: nowISO(), phase, values: {}, wizard: true };
+    ep.entries.push(entry);
+  }
+  for (const id of metricIds) delete entry.values[id];
+  Object.assign(entry.values, clean);
+  if (!Object.keys(entry.values).length) ep.entries = ep.entries.filter((e) => e !== entry);
+  save();
+}
+
+// Valores de un episodio juntando todas sus entradas (las más recientes ganan).
+export function episodeValues(ep) {
+  const out = {};
+  for (const e of [...(ep?.entries || [])].sort((a, b) => a.at.localeCompare(b.at))) Object.assign(out, e.values);
+  return out;
 }
 
 export function addMed(episodeId, { name, dose, at = nowISO(), step = 'extra' }) {

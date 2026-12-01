@@ -59,6 +59,7 @@ export function metricField(metric, value) {
   let body = '';
   switch (metric.type) {
     case 'scale':
+      if (metric.id === 'm_intensidad') { body = intensityScale(v); break; }
       body = `<div class="scale">${Array.from({ length: 10 }, (_, i) => i + 1)
         .map((n) => `<button type="button" data-act="pick" data-v="${n}" class="${String(v) === String(n) ? 'on' : ''}">${n}</button>`).join('')}</div>
         <div class="scale-legend"><span>${t('1 · leve')}</span><span>${t('10 · lo peor')}</span></div>`;
@@ -85,6 +86,24 @@ export function metricField(metric, value) {
       body = `<textarea data-bind rows="3">${esc(v)}</textarea>`;
   }
   return `${head}${body}</div>`;
+}
+
+// Intensidad del dolor: de 10 a 1, con el nombre y la descripción de cada tramo.
+const BANDS = [
+  [9, 'Insoportable', 'No puedo hacer nada por el dolor'],
+  [7, 'Fuerte', 'No puedo hacer casi nada'],
+  [5, 'Moderado', 'No puedo hacer algunas cosas'],
+  [3, 'Leve', 'Puedo hacer casi todo'],
+  [1, 'Me duele un poco', 'Lo noto, pero no me limita'],
+];
+function intensityScale(v) {
+  const rows = [];
+  for (let n = 10; n >= 1; n--) {
+    const [, name, desc] = BANDS.find(([min]) => n >= min);
+    rows.push(`<button type="button" data-act="pick" data-v="${n}" class="${String(v) === String(n) ? 'on' : ''}" style="--lvl:${n / 10}">
+      <span class="n">${n}</span><span class="txt"><b class="${n % 2 ? 'sub' : ''}">${esc(t(name))}</b><span class="desc">${esc(t(desc))}</span></span></button>`);
+  }
+  return `<div class="intensity">${rows.join('')}</div>`;
 }
 
 // Varias métricas seguidas. Las de Sí/No se juntan en un solo bloque de chips
