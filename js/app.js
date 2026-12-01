@@ -1090,7 +1090,15 @@ S.onChange(scheduleNotices);
 
 // ---------- arranque ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker no registrado', e));
+  // updateViaCache: 'none' → comprueba sw.js sin caché. Al activarse una versión nueva, recarga una vez.
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    .then((reg) => document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update(); }))
+    .catch((e) => console.warn('Service worker no registrado', e));
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !reloaded) { reloaded = true; location.reload(); }
+  });
 }
 render();
 scheduleNotices();
