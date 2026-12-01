@@ -97,6 +97,7 @@ function defaultData() {
       newEpisodeWindowDays: 3,  // preguntar «¿es uno nuevo?» si el anterior es más reciente
       closeReminderHours: 12,   // avisar para cerrar un episodio abierto
       startMode: 'full',        // 'full': todas las señales y síntomas · 'quick': solo lugar e intensidad
+      lang: 'auto',             // idioma: 'auto' (el del dispositivo), 'en' o 'es'
     },
     episodes: [],
     dailyLogs: [],

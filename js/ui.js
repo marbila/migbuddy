@@ -1,15 +1,19 @@
 // Utilidades de interfaz: formato, campos de métricas, modales y avisos.
+import { t, locale } from './i18n.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ---------- fechas ----------
-const dtf = new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const df = new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
-const tf = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit' });
-
-export const fmtDateTime = (iso) => (iso ? dtf.format(new Date(iso)) : '');
-export const fmtDate = (iso) => (iso ? df.format(new Date(iso)) : '');
-export const fmtTime = (iso) => (iso ? tf.format(new Date(iso)) : '');
+// Los formatos siguen el idioma elegido (se crean de nuevo si cambia).
+const fmts = {};
+function fmt(name, opts) {
+  const key = `${locale()}:${name}`;
+  return (fmts[key] ??= new Intl.DateTimeFormat(locale(), opts));
+}
+export const fmtDateTime = (iso) => (iso ? fmt('dt', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) : '');
+export const fmtDate = (iso) => (iso ? fmt('d', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(iso)) : '');
+export const fmtTime = (iso) => (iso ? fmt('t', { hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) : '');
+export const fmtMonth = (date) => fmt('m', { month: 'long', year: 'numeric' }).format(date);
 
 export function fmtDuration(ms) {
   const neg = ms < 0;
@@ -24,7 +28,7 @@ export function fmtDuration(ms) {
 
 export function fmtAgo(iso) {
   const ms = Date.now() - new Date(iso).getTime();
-  return `hace ${fmtDuration(ms)}`;
+  return t('hace {d}', { d: fmtDuration(ms) });
 }
 
 // Valor para <input type="datetime-local"> en hora local.
@@ -50,32 +54,32 @@ export function metricField(metric, value) {
   const v = value ?? '';
   const id = esc(metric.id);
   const head = `<div class="field" data-metric="${id}" data-type="${metric.type}">
-    <div class="label">${esc(metric.name)}${metric.unit ? ` <span class="muted small">(${esc(metric.unit)})</span>` : ''}</div>
+    <div class="label">${esc(t(metric.name))}${metric.unit ? ` <span class="muted small">(${esc(t(metric.unit))})</span>` : ''}</div>
     <input type="hidden" name="${id}" value="${esc(v)}">`;
   let body = '';
   switch (metric.type) {
     case 'scale':
       body = `<div class="scale">${Array.from({ length: 10 }, (_, i) => i + 1)
         .map((n) => `<button type="button" data-act="pick" data-v="${n}" class="${String(v) === String(n) ? 'on' : ''}">${n}</button>`).join('')}</div>
-        <div class="scale-legend"><span>1 · leve</span><span>10 · lo peor</span></div>`;
+        <div class="scale-legend"><span>${t('1 · leve')}</span><span>${t('10 · lo peor')}</span></div>`;
       break;
     case 'boolean':
       body = `<div class="choice">
-        <button type="button" data-act="pick" data-v="true" class="${v === true || v === 'true' ? 'on' : ''}">Sí</button>
-        <button type="button" data-act="pick" data-v="false" class="${v === false || v === 'false' ? 'on' : ''}">No</button></div>`;
+        <button type="button" data-act="pick" data-v="true" class="${v === true || v === 'true' ? 'on' : ''}">${t('Sí')}</button>
+        <button type="button" data-act="pick" data-v="false" class="${v === false || v === 'false' ? 'on' : ''}">${t('No')}</button></div>`;
       break;
     case 'number':
       body = `<div class="stepper">
-        <button type="button" data-act="step" data-d="-1" aria-label="Menos">−</button>
+        <button type="button" data-act="step" data-d="-1" aria-label="${t('Menos')}">−</button>
         <input type="number" inputmode="decimal" step="any" data-bind value="${esc(v)}">
-        <button type="button" data-act="step" data-d="1" aria-label="Más">+</button></div>`;
+        <button type="button" data-act="step" data-d="1" aria-label="${t('Más')}">+</button></div>`;
       break;
     case 'choice':
     case 'multi':
       return optionsField(metric, value);
     case 'time':
       body = `<div class="time-row"><input type="time" data-bind value="${esc(v)}">
-        <button type="button" class="btn inline" data-act="now">Ahora</button></div>`;
+        <button type="button" class="btn inline" data-act="now">${t('Ahora')}</button></div>`;
       break;
     default:
       body = `<textarea data-bind rows="3">${esc(v)}</textarea>`;
@@ -92,11 +96,11 @@ export function metricFields(metrics, values = {}) {
     if (m.type !== 'boolean') return metricField(m, values[m.id]);
     if (chipsDone) return '';
     chipsDone = true;
-    return `<div class="field"><div class="label">Marca lo que notes</div><div class="chips">${bools.map((b) => {
+    return `<div class="field"><div class="label">${t('Marca lo que notes')}</div><div class="chips">${bools.map((b) => {
       const v = values[b.id];
       const on = v === true || v === 'true';
       return `<span data-metric="${esc(b.id)}" data-type="boolean"><input type="hidden" name="${esc(b.id)}" value="${v === undefined || v === null ? '' : esc(String(v))}">` +
-        `<button type="button" class="chip ${on ? 'on' : ''}" data-act="toggle" aria-pressed="${on}">${esc(b.name)}</button></span>`;
+        `<button type="button" class="chip ${on ? 'on' : ''}" data-act="toggle" aria-pressed="${on}">${esc(t(b.name))}</button></span>`;
     }).join('')}</div></div>`;
   }).join('');
 }
@@ -121,11 +125,11 @@ function optionsField(metric, value) {
   const otherText = others.join(', ');
   const hidden = multi ? (selected.length ? JSON.stringify(selected) : '') : (selected[0] ?? '');
   return `<div class="field" data-metric="${esc(metric.id)}" data-type="${metric.type}">
-    <div class="label">${esc(metric.name)}${multi ? ' <span class="muted small">(puedes marcar varias)</span>' : ''}</div>
+    <div class="label">${esc(t(metric.name))}${multi ? ` <span class="muted small">(${t('puedes marcar varias')})</span>` : ''}</div>
     <input type="hidden" name="${esc(metric.id)}" value="${esc(hidden)}">
-    <div class="opts">${options.map((o) => `<button type="button" data-act="opt" data-v="${esc(o)}" class="${selected.includes(o) ? 'on' : ''}">${esc(o)}</button>`).join('')}
-      ${metric.allowOther ? `<button type="button" data-act="other" class="${otherText ? 'on' : ''}">Otro…</button>` : ''}</div>
-    ${metric.allowOther ? `<input type="text" data-other placeholder="Escribe cuál" value="${esc(otherText)}" ${otherText ? '' : 'hidden'} style="margin-top:8px">` : ''}
+    <div class="opts">${options.map((o) => `<button type="button" data-act="opt" data-v="${esc(o)}" class="${selected.includes(o) ? 'on' : ''}">${esc(t(o))}</button>`).join('')}
+      ${metric.allowOther ? `<button type="button" data-act="other" class="${otherText ? 'on' : ''}">${t('Otro…')}</button>` : ''}</div>
+    ${metric.allowOther ? `<input type="text" data-other placeholder="${esc(t('Escribe cuál'))}" value="${esc(otherText)}" ${otherText ? '' : 'hidden'} style="margin-top:8px">` : ''}
   </div>`;
 }
 
@@ -145,7 +149,7 @@ export function painField(name = 'pain') {
     <input type="hidden" name="${name}" value="">
     <div class="scale zero">${Array.from({ length: 11 }, (_, i) => i)
       .map((n) => `<button type="button" data-act="pick" data-v="${n}">${n}</button>`).join('')}</div>
-    <div class="scale-legend"><span>0 · sin dolor</span><span>10 · lo peor</span></div></div>`;
+    <div class="scale-legend"><span>${t('0 · sin dolor')}</span><span>${t('10 · lo peor')}</span></div></div>`;
 }
 
 // Activa los botones de los campos (delegación en el contenedor).
@@ -213,11 +217,12 @@ export function readMetricValues(root) {
 }
 
 export function formatValue(metric, v) {
-  if (Array.isArray(v)) return esc(v.join(', '));
+  if (Array.isArray(v)) return esc(v.map((x) => t(x)).join(', '));
   if (!metric) return esc(String(v));
-  if (metric.type === 'boolean') return v ? 'Sí' : 'No';
+  if (metric.type === 'boolean') return t(v ? 'Sí' : 'No');
   if (metric.type === 'scale') return `${v}/10`;
-  if (metric.type === 'number') return `${v}${metric.unit ? ' ' + esc(metric.unit) : ''}`;
+  if (metric.type === 'number') return `${v}${metric.unit ? ' ' + esc(t(metric.unit)) : ''}`;
+  if (metric.type === 'choice') return esc(t(String(v)));
   return esc(String(v));
 }
 
@@ -249,8 +254,8 @@ export function modal({ title, html = '', buttons = [] }) {
   });
 }
 
-export const confirmModal = (title, html, okLabel = 'Sí', cls = 'primary') =>
-  modal({ title, html, buttons: [{ label: okLabel, value: true, cls }, { label: 'Cancelar', value: false, cls: 'ghost' }] });
+export const confirmModal = (title, html, okLabel = t('Sí'), cls = 'primary') =>
+  modal({ title, html, buttons: [{ label: okLabel, value: true, cls }, { label: t('Cancelar'), value: false, cls: 'ghost' }] });
 
 // ---------- descargar / compartir archivos ----------
 export async function saveFile(filename, text, mime) {
