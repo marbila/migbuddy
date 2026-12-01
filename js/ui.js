@@ -108,14 +108,14 @@ function intensityScale(v) {
 
 // Varias métricas seguidas. Las de Sí/No se juntan en un solo bloque de chips
 // («marca lo que notes»): tocar = Sí; sin marcar = no se apunta nada.
-export function metricFields(metrics, values = {}) {
+export function metricFields(metrics, values = {}, { boolLabel = 'Marca lo que notes' } = {}) {
   const bools = metrics.filter((m) => m.type === 'boolean');
   let chipsDone = false;
   return metrics.map((m) => {
     if (m.type !== 'boolean') return metricField(m, values[m.id]);
     if (chipsDone) return '';
     chipsDone = true;
-    return `<div class="field"><div class="label">${t('Marca lo que notes')}</div><div class="chips">${bools.map((b) => {
+    return `<div class="field"><div class="label">${t(boolLabel)}</div><div class="chips">${bools.map((b) => {
       const v = values[b.id];
       const on = v === true || v === 'true';
       return `<span data-metric="${esc(b.id)}" data-type="boolean"><input type="hidden" name="${esc(b.id)}" value="${v === undefined || v === null ? '' : esc(String(v))}">` +

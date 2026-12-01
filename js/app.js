@@ -84,6 +84,7 @@ function render() {
   else if (a === 'metrica') view = metricView(b);
   else view = notFound();
   app.innerHTML = view.html;
+  app.querySelectorAll('form').forEach((f) => { f.noValidate = true; }); // avisos propios en vez de los del navegador
   view.mount?.(app);
   window.scrollTo(0, 0);
 }
@@ -170,7 +171,7 @@ function idleHome() {
       <a class="tile primary wide" href="#/empezar">${icon('bolt')}<strong>${t('Empieza un registro')}</strong><span>${t('Migraña, cefalea… lo eliges al empezar')}</span></a>
       <div class="link-list">
         <a href="#/pasado">${icon('calendar')}<span class="grow">${t('Registrar uno pasado')}</span>${icon('chevron')}</a>
-        <a href="#/diario">${icon('book')}<span class="grow">${t('Diario de hoy')}</span>${today ? `<span class="tag done">${t('hecho')}</span>` : ''}${icon('chevron')}</a>
+        <a href="#/diario">${icon('book')}<span class="grow">${t('Tu día: sueño, estrés, agua…')}</span>${today ? `<span class="tag done">${t('hecho')}</span>` : ''}${icon('chevron')}</a>
       </div>
 
       ${dailyMedsCard()}
@@ -469,7 +470,7 @@ function medView(epId, q) {
         <div class="chips">${catalog.map((m) => `<button type="button" class="chip" data-name="${esc(m.name)}" data-dose="${esc(m.dose)}">${esc(m.name)}${m.dose ? ` · ${esc(m.dose)}` : ''}</button>`).join('')}</div>` : ''}
       <form>
         <div class="field"><label for="mname">${t('Medicamento')}</label>
-          <input id="mname" type="text" list="medlist" autocomplete="off" required placeholder="${esc(t('Nombre'))}">
+          <input id="mname" type="text" list="medlist" autocomplete="off" placeholder="${esc(t('Nombre'))}">
           <datalist id="medlist">${catalog.map((m) => `<option value="${esc(m.name)}">`).join('')}</datalist></div>
         <div class="field"><label for="mdose">${t('Dosis')}</label>
           <input id="mdose" type="text" autocomplete="off" placeholder="${esc(t('Ej.: 50 mg, 1 comprimido'))}"></div>
@@ -489,6 +490,7 @@ function medView(epId, q) {
       }));
       root.querySelector('form').addEventListener('submit', (e) => {
         e.preventDefault();
+        if (!name.value.trim()) { name.focus(); return toast(t('Escribe el medicamento')); }
         askPermission(); // la primera vez, iOS pide permiso para notificar los controles
         const at = pickedTime(root.querySelector('#mat'));
         S.addMed(epId, { name: name.value, dose: dose.value, at, step });
@@ -551,7 +553,7 @@ function noteView(epId) {
       <h1>${t('Nota')}</h1>
       <form>
         <div class="field"><label for="nt">${t('¿Qué quieres apuntar?')}</label>
-          <textarea id="nt" rows="5" required placeholder="${esc(t('Ej.: empezó al salir de una reunión con mucha luz'))}"></textarea></div>
+          <textarea id="nt" rows="5" placeholder="${esc(t('Ej.: empezó al salir de una reunión con mucha luz'))}"></textarea></div>
         <button class="btn primary" type="submit">${t('Guardar nota')}</button>
         <a class="btn ghost" href="#/">${t('Cancelar')}</a>
       </form>`,
@@ -559,6 +561,7 @@ function noteView(epId) {
       root.querySelector('#nt').focus();
       root.querySelector('form').addEventListener('submit', (e) => {
         e.preventDefault();
+        if (!root.querySelector('#nt').value.trim()) return toast(t('Escribe la nota'));
         S.addNote(epId, root.querySelector('#nt').value);
         toast(t('Nota guardada'));
         history.back();
@@ -708,8 +711,8 @@ function pastView() {
       <form>
         <div class="card form-card">
           <div class="field"><div class="label">${t('¿Qué fue?')}</div>${kindPicker()}</div>
-          <div class="field"><label for="ps">${t('Empezó')}</label><input id="ps" type="datetime-local" required></div>
-          <div class="field"><label for="pe">${t('Terminó')}</label><input id="pe" type="datetime-local" required></div>
+          <div class="field"><label for="ps">${t('Empezó')}</label><input id="ps" type="datetime-local"></div>
+          <div class="field"><label for="pe">${t('Terminó')}</label><input id="pe" type="datetime-local"></div>
         </div>
         ${section('early', true)}${section('during', true)}${section('closing')}
         <details class="section" open><summary>${t('Medicación')}</summary><div class="body">
@@ -729,7 +732,7 @@ function pastView() {
         e.preventDefault();
         const startedAt = fromLocalInput(root.querySelector('#ps').value);
         const endedAt = fromLocalInput(root.querySelector('#pe').value);
-        if (!startedAt || !endedAt) return toast(t('Indica inicio y fin'));
+        if (!startedAt || !endedAt) { root.querySelector(startedAt ? '#pe' : '#ps').focus(); return toast(t('Indica cuándo empezó y cuándo terminó')); }
         if (endedAt < startedAt) return toast(t('El final no puede ser anterior al inicio'));
         const phaseValues = {};
         root.querySelectorAll('details[data-phase]').forEach((sec) => { phaseValues[sec.dataset.phase] = readMetricValues(sec); });
@@ -763,11 +766,12 @@ function dailyView(fecha) {
   const ms = S.activeMetrics('daily');
   return {
     html: `
-      <h1>${t('Diario')}</h1>
+      <h1>${t('Tu día')}</h1>
+      <p class="muted small">${t('Cómo ha ido el día, aunque no te haya dolido. Ayuda a ver qué influye en tus dolores. Hay uno por día: si vuelves, lo editas.')}</p>
       <form>
         <div class="card form-card">
           <div class="field"><label for="dd">${t('Día')}</label><input id="dd" type="date" value="${esc(date)}" max="${todayKey()}"></div>
-          ${ms.length ? metricFields(ms, log?.values) : `<p class="muted">${t('No hay métricas diarias activas.')}</p>`}
+          ${ms.length ? metricFields(ms, log?.values, { boolLabel: 'Marca lo que aplique' }) : `<p class="muted">${t('No hay métricas diarias activas.')}</p>`}
         </div>
         <div class="actions-bar">
           <a class="btn ghost" href="#/">${t('Cancelar')}</a>
@@ -779,7 +783,7 @@ function dailyView(fecha) {
       root.querySelector('form').addEventListener('submit', (e) => {
         e.preventDefault();
         S.saveDailyLog(date, readMetricValues(root));
-        toast(t('Diario guardado'));
+        toast(t('Guardado'));
         go('#/');
       });
     },
@@ -797,7 +801,7 @@ function historyView() {
     const st = monthStats(days, d.getFullYear(), d.getMonth());
     return `<tr><td>${esc(fmtMonth(d))}</td><td>${st.pain}</td><td>${st.migraine}</td></tr>`;
   }).join('');
-  const counts = t('{n} registros · {d} días en el diario', { n: eps.length, d: logs });
+  const counts = t('{n} registros · {d} días anotados en «Tu día»', { n: eps.length, d: logs });
   return {
     html: `
       <h1>${t('Historial')}</h1>
@@ -843,7 +847,7 @@ function settingsView() {
       ${d.medications.length ? d.medications.map((m) => `<div class="list-item"><div>${esc(m.name)} <span class="meta">${esc(m.dose)}</span></div>
         <div class="actions"><button class="icon-btn" data-delmed="${m.id}" aria-label="${esc(t('Quitar'))}">✕</button></div></div>`).join('') : `<p class="muted small">${t('Se añade sola cuando registras una medicación nueva.')}</p>`}
       <form data-form="med" class="med-row">
-        <input type="text" name="name" placeholder="${esc(t('Medicamento'))}" required>
+        <input type="text" name="name" placeholder="${esc(t('Medicamento'))}">
         <input type="text" name="dose" placeholder="${esc(t('Dosis habitual'))}">
         <button class="btn" type="submit" style="grid-column:1/-1;margin:0">${t('Añadir')}</button>
       </form>
@@ -854,7 +858,7 @@ function settingsView() {
         <div class="meta">${m.time ? esc(m.time) : t('Sin hora')}</div></div>
         <div class="actions"><button class="icon-btn" data-deldaily="${m.id}" aria-label="${esc(t('Quitar'))}">✕</button></div></div>`).join('')}
       <form data-form="daily" class="med-row">
-        <input type="text" name="name" placeholder="${esc(t('Medicamento'))}" required>
+        <input type="text" name="name" placeholder="${esc(t('Medicamento'))}">
         <input type="text" name="dose" placeholder="${esc(t('Dosis'))}">
         <input type="time" name="time" aria-label="${esc(t('Hora'))}" style="grid-column:1/-1">
         <button class="btn" type="submit" style="grid-column:1/-1;margin:0">${t('Añadir medicación diaria')}</button>
@@ -906,6 +910,7 @@ function settingsView() {
       root.querySelector('[data-form=med]').addEventListener('submit', (e) => {
         e.preventDefault();
         const f = e.target;
+        if (!f.name.value.trim()) return toast(t('Escribe el medicamento'));
         S.saveMedication({ name: f.name.value.trim(), dose: f.dose.value.trim() });
         render();
       });
@@ -913,6 +918,7 @@ function settingsView() {
       root.querySelector('[data-form=daily]').addEventListener('submit', (e) => {
         e.preventDefault();
         const f = e.target;
+        if (!f.name.value.trim()) return toast(t('Escribe el medicamento'));
         S.saveDailyMed({ name: f.name.value, dose: f.dose.value, time: f.time.value });
         if (f.time.value) askPermission();
         render();
@@ -975,7 +981,7 @@ function metricView(id) {
     html: `
       <h1>${t(isNew ? 'Nueva métrica' : 'Editar métrica')}</h1>
       <form>
-        <div class="field"><label for="mn">${t('Nombre')}</label><input id="mn" type="text" required value="${esc(t(m.name))}" placeholder="${esc(t('Ej.: Mareo'))}"></div>
+        <div class="field"><label for="mn">${t('Nombre')}</label><input id="mn" type="text" value="${esc(t(m.name))}" placeholder="${esc(t('Ej.: Mareo'))}"></div>
         <div class="field"><label for="mt">${t('Tipo')}</label>
           <select id="mt">${Object.entries(S.METRIC_TYPES).map(([k, v]) => `<option value="${k}" ${k === m.type ? 'selected' : ''}>${esc(t(v))}</option>`).join('')}</select>
           ${isNew ? '' : `<div class="hint">${t('Si cambias el tipo, los valores antiguos se conservan pero pueden verse raros.')}</div>`}</div>
@@ -998,6 +1004,7 @@ function metricView(id) {
       root.querySelector('form').addEventListener('submit', (e) => {
         e.preventDefault();
         const phases = [...root.querySelectorAll('[name=ph]:checked')].map((c) => c.value);
+        if (!root.querySelector('#mn').value.trim()) return toast(t('Escribe un nombre'));
         if (!phases.length) return toast(t('Elige al menos una fase'));
         const type = root.querySelector('#mt').value;
         // Lo que se ve traducido se guarda con su valor original (así no cambian los datos al cambiar de idioma).

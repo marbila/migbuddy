@@ -9,7 +9,7 @@ export const PHASES = {
   early: 'Señales tempranas',
   during: 'Durante el episodio',
   closing: 'Cierre',
-  daily: 'Diario de factores',
+  daily: 'Tu día',
 };
 
 // Tipo de episodio (ataque). Además de estos, se puede escribir uno propio («Otro»):

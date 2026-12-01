@@ -73,7 +73,13 @@ const EN = {
   'Empieza un registro': 'Start a log',
   'Migraña, cefalea… lo eliges al empezar': 'Migraine, headache… you choose next',
   'Registrar uno pasado': 'Log a past one',
-  'Diario de hoy': "Today's diary",
+  'Tu día: sueño, estrés, agua…': 'Your day: sleep, stress, water…',
+  'Cómo ha ido el día, aunque no te haya dolido. Ayuda a ver qué influye en tus dolores. Hay uno por día: si vuelves, lo editas.': 'How your day went, even without pain. It helps show what affects your headaches. There is one per day: come back to edit it.',
+  'Marca lo que aplique': 'Tap what applies',
+  'Escribe el medicamento': 'Enter the medication',
+  'Escribe la nota': 'Write the note',
+  'Escribe un nombre': 'Enter a name',
+  'Indica cuándo empezó y cuándo terminó': 'Enter when it started and when it ended',
   'hecho': 'done',
   'Últimos registros': 'Recent logs',
   'Ver todo': 'See all',
@@ -129,7 +135,7 @@ const EN = {
   // ---------- fases y síntomas ----------
   'Durante el episodio': 'During the episode',
   'Cierre': 'Wrap-up',
-  'Diario de factores': 'Daily factors',
+  'Tu día': 'Your day',
   '¿Qué notas?': 'What do you notice?',
   'Todo es opcional: marca solo lo que quieras.': 'Everything is optional: tap only what applies.',
   'Ver todos los síntomas': 'See all symptoms',
@@ -282,7 +288,6 @@ const EN = {
   // ---------- diario ----------
   'Diario': 'Diary',
   'No hay métricas diarias activas.': 'No active daily metrics.',
-  'Diario guardado': 'Diary saved',
 
   // ---------- historial ----------
   'Días con dolor por mes': 'Pain days per month',
@@ -290,7 +295,7 @@ const EN = {
   '«Con dolor» cuenta los días con migraña o dolor de cabeza. Un episodio cuenta en cada día que toca.': '“Pain” counts days with a migraine or other headache. An episode counts on every day it touches.',
   'Registros': 'Logs',
   '+ Uno pasado': '+ Past one',
-  '{n} registros · {d} días en el diario': '{n} logs · {d} diary days',
+  '{n} registros · {d} días anotados en «Tu día»': '{n} logs · {d} days in “Your day”',
   'Aún no hay registros.': 'No logs yet.',
 
   // ---------- ajustes ----------
